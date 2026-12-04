@@ -118,6 +118,7 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   screens,
   rotateIntervalSec,
   previewMode = false,
+  previewStatic = false,
 }: {
   onSelectLanguage: (code: string) => void;
   navigatingLang: string | null;
@@ -130,6 +131,8 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   screens: readonly WelcomeScreenConfig[];
   rotateIntervalSec: number;
   previewMode?: boolean;
+  /** Admin: žádná rotace — jen zvolený layout + vyplněné sloty v pořadí formuláře. */
+  previewStatic?: boolean;
 }) {
   const langCount = availableLocales.length;
   const langCols = Math.max(1, Math.min(3, langCount));
@@ -152,14 +155,17 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
     setOrderedScreens(
       screens.map((s) => ({
         layoutPreset: s.layoutPreset,
-        // Při více obrazovkách držíme pořadí slotů; u jedné obrazovky shuffle jako dřív.
-        imageUrls: multi ? [...s.imageUrls] : shuffleUrls(baseGalleryFromProps(s.imageUrls)),
+        // Admin náhled / více obrazovek: pořadí slotů = konfigurace. Kiosk 1 obrazovka: shuffle.
+        imageUrls:
+          previewStatic || previewMode || multi
+            ? [...s.imageUrls]
+            : shuffleUrls(baseGalleryFromProps(s.imageUrls)),
       })),
     );
     setFailedUrls(new Set());
     setScreenIdx(0);
     setImageIdx(0);
-  }, [screensSeed, screens]);
+  }, [screensSeed, screens, previewMode, previewStatic]);
 
   const onImageError = React.useCallback((src: string) => {
     if (!src) return;
@@ -188,6 +194,7 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   const presetForRender: WelcomeLayoutPreset = layoutPreset;
   const multiScreen = orderedScreens.length > 1;
   const tickMs = rotateIntervalMs(rotateIntervalSec);
+  const freezeMotion = previewStatic || previewMode;
 
   React.useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -209,8 +216,8 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   localeRef.current = locale;
 
   React.useEffect(() => {
-    // Po volbě jazyka (odchod do menu) už nestrídat.
-    if (navigatingLang !== null) return;
+    // Po volbě jazyka (odchod do menu) už nestrídat. Admin náhled: žádná rotace.
+    if (navigatingLang !== null || freezeMotion) return;
 
     const nScreens = orderedScreens.length;
     const nImg = effectiveGalleryUrls.length;
@@ -235,12 +242,21 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
     }, tickMs);
 
     return () => window.clearInterval(id);
-  }, [effectiveGalleryUrls.length, localeCodes, navigatingLang, orderedScreens.length, setLocale, tickMs]);
+  }, [
+    effectiveGalleryUrls.length,
+    freezeMotion,
+    localeCodes,
+    navigatingLang,
+    orderedScreens.length,
+    setLocale,
+    tickMs,
+  ]);
 
   const slotAssignment = assignWelcomeShowcaseSlots(
     effectiveGalleryUrls,
     presetForRender,
-    multiScreen ? 0 : imageIdx,
+    freezeMotion || multiScreen ? 0 : imageIdx,
+    { narrowWhenInsufficient: !previewMode },
   );
   const { slots, sufficient, uniqueCount, layoutPreset: renderPreset } = slotAssignment;
   const insufficientMsg = !sufficient ? welcomeLayoutInsufficientMessage(layoutPreset, uniqueCount) : null;
@@ -418,6 +434,7 @@ export function WelcomePage({
   screens,
   rotateIntervalSec = WELCOME_DEFAULT_ROTATE_INTERVAL_SEC,
   previewMode = false,
+  previewStatic = false,
 }: {
   brandName: string;
   /** SSR: URL fotek pro aktivní / výchozí provozovnu (legacy / první obrazovka). */
@@ -429,6 +446,8 @@ export function WelcomePage({
   rotateIntervalSec?: number;
   /** Admin náhled — bez párování a bez navigace do menu. */
   previewMode?: boolean;
+  /** Admin: statický náhled jedné obrazovky (žádná rotace fotek / jazyků). */
+  previewStatic?: boolean;
 }) {
   const { locale, setLocale, t, availableLocales } = useLanguage();
   const { ready, needsPairing, pairingCode, pairingExpiresAtIso, restaurantName: boundRestaurantName } = usePosTableFields();
@@ -500,7 +519,8 @@ export function WelcomePage({
       </div>
     );
 
-  const innerKey = `${resolvedInterval}::${resolvedScreens
+  // Remount when form-driven preview inputs change so layout/photos never stick on stale state.
+  const innerKey = `${previewMode ? "p" : "k"}::${previewStatic ? "s" : "m"}::${resolvedInterval}::${resolvedScreens
     .map((s) => `${s.layoutPreset}:${s.imageUrls.join(",")}`)
     .join("|")}`;
 
@@ -518,6 +538,7 @@ export function WelcomePage({
       screens={resolvedScreens}
       rotateIntervalSec={resolvedInterval}
       previewMode={previewMode}
+      previewStatic={previewStatic}
     />
   );
 }

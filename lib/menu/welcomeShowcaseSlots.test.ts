@@ -33,4 +33,21 @@ describe("assignWelcomeShowcaseSlots", () => {
   it("grid_four requires 4", () => {
     expect(welcomeLayoutVisibleSlotCount("grid_four")).toBe(4);
   });
+
+  it("preview mode keeps mosaic with empty trailing slots instead of narrowing", () => {
+    const a = assignWelcomeShowcaseSlots(["/a.jpg", "/b.jpg"], "mosaic", 0, {
+      narrowWhenInsufficient: false,
+    });
+    expect(a.layoutPreset).toBe("mosaic");
+    expect(a.slots).toEqual(["/a.jpg", "/b.jpg", ""]);
+    expect(a.sufficient).toBe(false);
+  });
+
+  it("preview mode keeps grid_four with empty slots", () => {
+    const a = assignWelcomeShowcaseSlots(["/a.jpg"], "grid_four", 0, {
+      narrowWhenInsufficient: false,
+    });
+    expect(a.layoutPreset).toBe("grid_four");
+    expect(a.slots).toEqual(["/a.jpg", "", "", ""]);
+  });
 });

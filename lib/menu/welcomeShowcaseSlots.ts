@@ -54,21 +54,32 @@ export type WelcomeSlotAssignment = {
   layoutPreset: WelcomeLayoutPreset;
 };
 
+export type AssignWelcomeShowcaseSlotsOptions = {
+  /**
+   * Kiosk: při nedostatku fotek zúžit layout (fade / split), ať nevznikají prázdné panely.
+   * Admin náhled: nechat zvolený layout, prázdné sloty = chybějící fotky ve formuláři.
+   * @default true
+   */
+  narrowWhenInsufficient?: boolean;
+};
+
 /**
- * Přiřadí zdroje pro viditelné sloty — nikdy neopakuje stejnou URL ve dvou slotech najednou.
- * rotateOffset posouvá výběr při rotaci slideshow.
+ * Přiřadí zdroje pro viditelné sloty — nikdy neopakuje stejnou URL ve dvou slotech najednou
+ * (při plném počtu fotek). rotateOffset posouvá výběr při rotaci slideshow.
  *
- * Když není dost fotek pro zvolený preset, layout se zúží (fade / split), ať nevznikají
- * černé prázdné panely přes půlku tabletu v kiosku.
+ * Když není dost fotek pro zvolený preset a narrowWhenInsufficient, layout se zúží
+ * (fade / split), ať nevznikají černé prázdné panely přes půlku tabletu v kiosku.
  */
 export function assignWelcomeShowcaseSlots(
   urls: readonly string[],
   preset: WelcomeLayoutPreset,
   rotateOffset = 0,
+  opts?: AssignWelcomeShowcaseSlotsOptions,
 ): WelcomeSlotAssignment {
   const unique = uniqueWelcomeImageUrls(urls);
+  const narrowWhenInsufficient = opts?.narrowWhenInsufficient !== false;
   let effectivePreset = preset;
-  if (unique.length < welcomeLayoutVisibleSlotCount(preset)) {
+  if (narrowWhenInsufficient && unique.length < welcomeLayoutVisibleSlotCount(preset)) {
     if (unique.length <= 1) effectivePreset = "fade";
     else if (unique.length === 2) effectivePreset = "split_half";
     else if (unique.length === 3 && preset === "grid_four") effectivePreset = "mosaic";
@@ -83,8 +94,11 @@ export function assignWelcomeShowcaseSlots(
       slots.push("");
     } else if (unique.length >= requiredCount) {
       slots.push(unique[(rotateOffset + i) % unique.length]!);
-    } else {
+    } else if (narrowWhenInsufficient) {
       slots.push(unique[i % unique.length]!);
+    } else {
+      // Náhled: jedna fotka na slot, zbytek prázdný — bez duplicit a bez zúžení layoutu.
+      slots.push(unique[i] ?? "");
     }
   }
 
