@@ -31,6 +31,7 @@ import {
   parsePrepaidPosLines,
   parsePrepaidUiSnapshot,
   PREPAID_ABANDON_TIMEOUT_MS,
+  PREPAID_XPAY_LINK_EXPIRATION_HOURS,
   sumPrepaidLinesCzk,
   type PrepaidUiSnapshot,
 } from "./prepaidParse";
@@ -376,7 +377,8 @@ export async function createCartXpayPayment(input: {
     resultUrl: `${appBase}/pay/xpay/result?status=ok&pid=${encodeURIComponent(paymentId)}`,
     cancelUrl: `${appBase}/pay/xpay/result?status=cancel&pid=${encodeURIComponent(paymentId)}`,
     notificationUrl: `${appBase}/api/integrations/xpay/notification`,
-    expirationHours: PREPAID_ABANDON_TIMEOUT_MS / (60 * 60 * 1000),
+    // Nexi očekává TTL v hodinách; 5min frakce dělá link EXPIRED. Abandon ~5 min řeší expireStalePrepaidPayments.
+    expirationHours: PREPAID_XPAY_LINK_EXPIRATION_HOURS,
   };
   let created = await createXpayPayByLink(creds, {
     ...linkBase,
