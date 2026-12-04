@@ -13,6 +13,7 @@ import { ensureKioskDeviceSecret } from "../../../../lib/server/kioskDeviceBindi
 import { resolveKioskMaintenanceRebootSchedule } from "../../../../lib/server/kioskMaintenanceReboot";
 import { parseRestaurantPos } from "../../../../lib/pos/restaurantPos";
 import { prisma } from "../../../../lib/server/prisma";
+import { isRequirePrepaidOrderEnabled } from "../../../../lib/server/restaurantXpay";
 
 /** Konfigurace stolu se mění; bez toho tablety agresivně cachují GET a nevidí změny z adminu. */
 export const dynamic = "force-dynamic";
@@ -58,7 +59,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const [deviceSecret, restaurantRow] = await Promise.all([
+  const [deviceSecret, restaurantRow, requirePrepaidOrder] = await Promise.all([
     ensureKioskDeviceSecret(deviceId),
     t.restaurantId
       ? prisma.restaurant.findUnique({
@@ -73,6 +74,7 @@ export async function GET(req: NextRequest) {
           },
         })
       : Promise.resolve(null),
+    t.restaurantId ? isRequirePrepaidOrderEnabled(t.restaurantId) : Promise.resolve(false),
   ]);
 
   const servicePinSalt = restaurantRow?.kioskServicePinSalt?.trim() || null;
@@ -92,6 +94,7 @@ export async function GET(req: NextRequest) {
         restaurantId: t.restaurantId || null,
         restaurantName: restaurantRow?.name?.trim() || null,
         pos: parseRestaurantPos(restaurantRow?.pos),
+        requirePrepaidOrder: Boolean(requirePrepaidOrder),
         deviceSecret: deviceSecret ?? null,
       },
       reloadNonce,

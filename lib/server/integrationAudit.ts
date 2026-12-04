@@ -15,6 +15,7 @@ export type AuditEventType =
   | "xpay_disconnected"
   | "xpay_paid"
   | "xpay_till_settled"
+  | "prepaid_order_fulfilled"
   | "pos_order_sent"
   | "pos_order_failed";
 

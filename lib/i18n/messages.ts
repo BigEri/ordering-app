@@ -61,6 +61,13 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "bill.xpay.sandboxHint": "Sandbox v CZK (testovací stránka Tableflow, peníze se nestrhnou).",
     "bill.xpay.nexiSandboxHint": "Otevře se opravdová Nexi stránka (sandbox, testovací karty, nic se nestrhne). Na tabletu zůstává Kč z pokladny.",
     "bill.xpay.nexiSandboxAmount": "Na telefonu: {{eur}}",
+    "bill.xpay.prepaidFulfillPending":
+      "Platba prošla. Objednávka se ještě odesílá do pokladny — chvíli strpení.",
+    "menu.prepaid.payHint": "Nejdřív zaplatíte kartou. Až platba projde, objednávka půjde do kuchyně.",
+    "menu.prepaid.confirmPay": "Zaplatit a odeslat",
+    "menu.prepaid.payTotal": "K platbě",
+    "pos.error.prepaid":
+      "Platbu se nepodařilo připravit. Zkuste to znovu, nebo přivolejte obsluhu. Košík zůstává.",
     "paid.modal.aria": "Zaplaceno",
     "paid.modal.title": "Zaplaceno",
     "paid.modal.body": "Platba byla přijata. Děkujeme.",
@@ -365,6 +372,13 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "bill.xpay.sandboxHint": "CZK sandbox (Tableflow test page, no real charge).",
     "bill.xpay.nexiSandboxHint": "This opens the real Nexi checkout (sandbox, test cards, no charge). The tablet still shows CZK from the till.",
     "bill.xpay.nexiSandboxAmount": "On the phone: {{eur}}",
+    "bill.xpay.prepaidFulfillPending":
+      "Payment received. The order is still being sent to the till — please wait a moment.",
+    "menu.prepaid.payHint": "You pay by card first. Once payment succeeds, the order goes to the kitchen.",
+    "menu.prepaid.confirmPay": "Pay and send",
+    "menu.prepaid.payTotal": "To pay",
+    "pos.error.prepaid":
+      "Could not start payment. Please try again, or call staff. Your cart is kept.",
     "paid.modal.aria": "Paid",
     "paid.modal.title": "Paid",
     "paid.modal.body": "Payment received. Thank you.",
@@ -669,6 +683,13 @@ export const MESSAGES: Record<Locale, Record<string, string>> = {
     "bill.xpay.sandboxHint": "CZK 샌드박스 (Tableflow 테스트 페이지, 실제 결제가 아닙니다).",
     "bill.xpay.nexiSandboxHint": "실제 Nexi 결제 페이지가 열립니다 (샌드박스, 테스트 카드, 실제 청구 없음). 태블릿에는 포스 금액(CZK)이 그대로 표시됩니다.",
     "bill.xpay.nexiSandboxAmount": "휴대폰: {{eur}}",
+    "bill.xpay.prepaidFulfillPending":
+      "결제가 완료되었습니다. 주문을 포스기로 보내는 중입니다. 잠시만 기다려 주세요.",
+    "menu.prepaid.payHint": "먼저 카드로 결제합니다. 결제가 완료되면 주문이 주방으로 전달됩니다.",
+    "menu.prepaid.confirmPay": "결제 후 주문",
+    "menu.prepaid.payTotal": "결제 금액",
+    "pos.error.prepaid":
+      "결제를 시작할 수 없습니다. 다시 시도하거나 직원을 호출하세요. 장바구니는 유지됩니다.",
     "paid.modal.aria": "결제 완료",
     "paid.modal.title": "결제 완료",
     "paid.modal.body": "결제가 완료되었습니다. 감사합니다.",

@@ -1,7 +1,7 @@
 import { nowIso } from "../server/db";
 import { prisma } from "../server/prisma";
 import { getPublicAppBaseUrl } from "../server/publicAppUrl";
-import { markRestaurantXpayError, markRestaurantXpayOk, getRestaurantXpayRow } from "../server/restaurantXpay";
+import { markRestaurantXpayError, markRestaurantXpayOk, getRestaurantXpayRow, isRequirePrepaidOrderEnabled } from "../server/restaurantXpay";
 import { getDotykackaAccessTokenForCloud } from "../dotykacka/accessToken";
 import { getDotykackaConfig } from "../dotykacka/config";
 import { fetchTableOpenBillFromDotykacka } from "../dotykacka/tableOpenBill";
@@ -22,6 +22,18 @@ import {
 } from "./parse";
 import { buildXpaySandboxCzkDemo, isXpaySandboxDemoPayUrl } from "./sandboxDemo";
 import { isNexiSandboxPayUrl, tillMajorToSandboxEurCents } from "./sandboxEur";
+import {
+  cancelPrepaidOrdersForPayments,
+  expireStalePrepaidPayments,
+  fulfillPrepaidOrder,
+} from "./prepaid";
+import {
+  parsePrepaidPosLines,
+  parsePrepaidUiSnapshot,
+  PREPAID_ABANDON_TIMEOUT_MS,
+  sumPrepaidLinesCzk,
+  type PrepaidUiSnapshot,
+} from "./prepaidParse";
 
 export type XpayPaymentView = {
   paymentId: string;
@@ -36,6 +48,11 @@ export type XpayPaymentView = {
   demoSandbox?: boolean;
   nexiSandbox?: boolean;
   notConfigured?: boolean;
+  /** Prepaid: true až po sync objednávky + uzavření účtu. */
+  orderConfirmed?: boolean;
+  prepaid?: boolean;
+  prepaidStatus?: string | null;
+  prepaidUiSnapshot?: PrepaidUiSnapshot | null;
 };
 
 function asStatus(raw: string): XpayPaymentView["status"] {
@@ -55,7 +72,13 @@ function toView(
     splitItemsJson?: string | null;
   },
   qrDataUrl: string | null,
+  prepaid?: {
+    status: string;
+    fulfilledAtIso: string | null;
+    uiSnapshotJson?: string | null;
+  } | null,
 ): XpayPaymentView {
+  const prepaidFulfilled = Boolean(prepaid?.status === "fulfilled" && prepaid.fulfilledAtIso);
   return {
     paymentId: row.id,
     status: asStatus(row.status),
@@ -68,7 +91,18 @@ function toView(
     split: Boolean(row.splitItemsJson),
     demoSandbox: isXpaySandboxDemoPayUrl(row.payUrl),
     nexiSandbox: isNexiSandboxPayUrl(row.payUrl),
+    prepaid: Boolean(prepaid),
+    prepaidStatus: prepaid?.status ?? null,
+    orderConfirmed: prepaid ? prepaidFulfilled : Boolean(row.tillSettledAtIso),
+    prepaidUiSnapshot: prepaid ? parsePrepaidUiSnapshot(prepaid.uiSnapshotJson) : null,
   };
+}
+
+async function loadPrepaidForView(paymentId: string) {
+  return prisma.prepaidOrder.findUnique({
+    where: { paymentId },
+    select: { status: true, fulfilledAtIso: true, uiSnapshotJson: true },
+  });
 }
 
 export async function isXpayConfiguredForRestaurant(restaurantId: string): Promise<boolean> {
@@ -82,7 +116,9 @@ async function cancelPendingForDevice(creds: XpayCredentials, deviceId: string, 
     take: 8,
   });
   const ts = nowIso();
+  const ids: string[] = [];
   for (const row of pending) {
+    ids.push(row.id);
     if (row.linkId) {
       try {
         await cancelXpayPayByLink(creds, row.linkId);
@@ -95,6 +131,7 @@ async function cancelPendingForDevice(creds: XpayCredentials, deviceId: string, 
       data: { status: "cancelled", cancelledAtIso: ts, updatedAtIso: ts },
     });
   }
+  await cancelPrepaidOrdersForPayments(ids, "cancelled");
 }
 
 export async function createTableXpayPayment(input: {
@@ -221,7 +258,213 @@ export async function createTableXpayPayment(input: {
   return { ok: true, payment: toView(row, qrDataUrl) };
 }
 
+/**
+ * Platba z košíku bez otevřeného účtu v Dotykačce.
+ * Objednávka do pokladny až po `paid` (viz fulfillPrepaidOrder).
+ */
+export async function createCartXpayPayment(input: {
+  restaurantId: string;
+  deviceId: string;
+  tableId: string;
+  tableLabel?: string | null;
+  lines: unknown;
+  totalCzk?: number;
+  tipPct?: number;
+  tipAmountCzk?: number;
+  locale?: string | null;
+  clientRequestId?: string | null;
+  uiSnapshot?: PrepaidUiSnapshot | null;
+}): Promise<
+  | { ok: true; payment: XpayPaymentView }
+  | { ok: false; notConfigured: true }
+  | { ok: false; error: string; status?: number }
+> {
+  if (!(await isRequirePrepaidOrderEnabled(input.restaurantId))) {
+    return { ok: false, error: "Platba předem u této provozovny není zapnutá.", status: 400 };
+  }
+
+  const source = await getRestaurantMenuSource(input.restaurantId);
+  if (source !== "dotykacka") {
+    return { ok: false, notConfigured: true };
+  }
+
+  const creds = await getXpayCredentials(input.restaurantId);
+  if (!creds) return { ok: false, notConfigured: true };
+
+  const tableIdNum = Number.parseInt(input.tableId, 10);
+  if (!Number.isFinite(tableIdNum)) {
+    return { ok: false, error: "Zařízení nemá platné číslo stolu.", status: 400 };
+  }
+
+  const cfg = await getDotykackaConfig(input.restaurantId);
+  if (!cfg) return { ok: false, error: "Dotykačka není napojená." };
+
+  const lines = parsePrepaidPosLines(input.lines);
+  if (!lines) {
+    return { ok: false, error: "Neplatné položky košíku.", status: 400 };
+  }
+
+  const ordersTotal = sumPrepaidLinesCzk(lines);
+  const clientTotal =
+    typeof input.totalCzk === "number" && Number.isFinite(input.totalCzk) ? Math.round(input.totalCzk) : ordersTotal;
+  if (Math.abs(clientTotal - ordersTotal) > 1) {
+    return { ok: false, error: "Částka košíku nesouhlasí se součtem položek.", status: 400 };
+  }
+  if (ordersTotal < 1) {
+    return { ok: false, error: "Částka k platbě je prázdná." };
+  }
+
+  const tipPct = input.tipPct === 5 || input.tipPct === 10 || input.tipPct === 15 ? input.tipPct : 0;
+  const tipAmount = tipPct > 0 ? Math.round((ordersTotal * tipPct) / 100) : 0;
+  const totalCzk = ordersTotal + tipAmount;
+
+  const clientRequestId = input.clientRequestId?.trim() || null;
+  if (clientRequestId) {
+    const existing = await prisma.prepaidOrder.findFirst({
+      where: {
+        clientRequestId,
+        restaurantId: input.restaurantId,
+        status: { in: ["awaiting_payment", "paid_fulfilling", "fulfilled", "fulfill_failed"] },
+      },
+      include: { payment: true },
+      orderBy: { createdAtIso: "desc" },
+    });
+    if (existing?.payment) {
+      const ageMs = Date.now() - new Date(existing.createdAtIso).getTime();
+      if (
+        existing.status === "awaiting_payment" &&
+        existing.payment.status === "pending" &&
+        ageMs < PREPAID_ABANDON_TIMEOUT_MS
+      ) {
+        const qrDataUrl = await xpayQrDataUrl(existing.payment.payUrl);
+        return {
+          ok: true,
+          payment: toView(existing.payment, qrDataUrl, {
+            status: existing.status,
+            fulfilledAtIso: existing.fulfilledAtIso,
+            uiSnapshotJson: existing.uiSnapshotJson,
+          }),
+        };
+      }
+      if (existing.status === "fulfilled" || existing.payment.status === "paid") {
+        const qrDataUrl = existing.payment.status === "pending" ? await xpayQrDataUrl(existing.payment.payUrl) : null;
+        return {
+          ok: true,
+          payment: toView(existing.payment, qrDataUrl, {
+            status: existing.status,
+            fulfilledAtIso: existing.fulfilledAtIso,
+            uiSnapshotJson: existing.uiSnapshotJson,
+          }),
+        };
+      }
+    }
+  }
+
+  const appBase = getPublicAppBaseUrl({ allowLocalhost: true });
+  if (!appBase) {
+    return { ok: false, error: "Chybí NEXT_PUBLIC_APP_URL pro návrat z platby." };
+  }
+
+  await expireStalePrepaidPayments(creds);
+  await cancelPendingForDevice(creds, input.deviceId, String(tableIdNum));
+
+  const paymentId = buildXpayOrderId();
+  const linkBase = {
+    orderId: paymentId,
+    description: `Tableflow prepaid ${input.tableLabel?.trim() || `stul ${tableIdNum}`}`,
+    language: xpayLanguageFromLocale(input.locale),
+    resultUrl: `${appBase}/pay/xpay/result?status=ok&pid=${encodeURIComponent(paymentId)}`,
+    cancelUrl: `${appBase}/pay/xpay/result?status=cancel&pid=${encodeURIComponent(paymentId)}`,
+    notificationUrl: `${appBase}/api/integrations/xpay/notification`,
+    expirationHours: PREPAID_ABANDON_TIMEOUT_MS / (60 * 60 * 1000),
+  };
+  let created = await createXpayPayByLink(creds, {
+    ...linkBase,
+    amountHalere: czkToHalere(totalCzk),
+    currency: "CZK",
+  });
+  if (!created.ok && created.currencyUnsupported && creds.environment === "sandbox") {
+    created = await createXpayPayByLink(creds, {
+      ...linkBase,
+      amountHalere: tillMajorToSandboxEurCents(totalCzk),
+      currency: "EUR",
+    });
+  }
+  if (!created.ok && creds.environment === "sandbox") {
+    created = { ok: true, ...buildXpaySandboxCzkDemo({ appBase, paymentId }), raw: { demo: "czk" } };
+  }
+  if (!created.ok) {
+    await markRestaurantXpayError(input.restaurantId, created.error);
+    return { ok: false, error: created.error, status: 502 };
+  }
+
+  const ts = nowIso();
+  const uiSnapshot: PrepaidUiSnapshot | null =
+    input.uiSnapshot && input.uiSnapshot.lines.length > 0
+      ? input.uiSnapshot
+      : {
+          lines: lines.map((l) => ({
+            name: l.name?.trim() || l.menuItemId,
+            qty: l.qty,
+            unitPriceCzk: l.unitPriceCzk,
+          })),
+          totalCzk: ordersTotal,
+        };
+
+  const row = await prisma.xpayPayment.create({
+    data: {
+      id: paymentId,
+      restaurantId: input.restaurantId,
+      deviceId: input.deviceId,
+      tableId: String(tableIdNum),
+      tableLabel: input.tableLabel?.trim() || null,
+      amountHalere: czkToHalere(totalCzk),
+      ordersTotalCzk: ordersTotal,
+      tipPct,
+      tipAmountCzk: tipAmount,
+      status: "pending",
+      payUrl: created.payUrl,
+      linkId: created.linkId,
+      securityToken: created.securityToken,
+      locale: input.locale?.trim() || null,
+      createdAtIso: ts,
+      updatedAtIso: ts,
+      prepaidOrder: {
+        create: {
+          restaurantId: input.restaurantId,
+          deviceId: input.deviceId,
+          tableId: String(tableIdNum),
+          tableLabel: input.tableLabel?.trim() || null,
+          linesJson: JSON.stringify(lines),
+          totalCzk: ordersTotal,
+          tipPct,
+          tipAmountCzk: tipAmount,
+          clientRequestId,
+          uiSnapshotJson: JSON.stringify(uiSnapshot),
+          status: "awaiting_payment",
+          createdAtIso: ts,
+          updatedAtIso: ts,
+        },
+      },
+    },
+    include: { prepaidOrder: true },
+  });
+
+  await markRestaurantXpayOk(input.restaurantId);
+  const qrDataUrl = await xpayQrDataUrl(created.payUrl);
+  return {
+    ok: true,
+    payment: toView(row, qrDataUrl, row.prepaidOrder),
+  };
+}
+
 export async function settleXpayPayment(paymentId: string): Promise<void> {
+  const prepaid = await prisma.prepaidOrder.findUnique({ where: { paymentId }, select: { paymentId: true } });
+  if (prepaid) {
+    await fulfillPrepaidOrder(paymentId);
+    return;
+  }
+
   const row = await prisma.xpayPayment.findUnique({ where: { id: paymentId } });
   if (!row || row.status !== "paid" || row.tillSettledAtIso) return;
 
@@ -302,7 +545,8 @@ export async function markXpayPaymentPaid(input: {
 
   await settleXpayPayment(input.paymentId);
   const fresh = await prisma.xpayPayment.findUnique({ where: { id: input.paymentId } });
-  return fresh ? toView(fresh, null) : null;
+  if (!fresh) return null;
+  return toView(fresh, null, await loadPrepaidForView(input.paymentId));
 }
 
 export async function applyXpayNotification(payload: unknown): Promise<{ ok: true; paymentId?: string } | { ok: false }> {
@@ -326,6 +570,7 @@ export async function applyXpayNotification(payload: unknown): Promise<{ ok: tru
         notificationJson: JSON.stringify(payload).slice(0, 8000),
       },
     });
+    await cancelPrepaidOrdersForPayments([row.id], "cancelled");
   }
   return { ok: true, paymentId: row.id };
 }
@@ -338,28 +583,45 @@ export async function refreshXpayPaymentStatus(input: {
   const row = await prisma.xpayPayment.findUnique({ where: { id: input.paymentId } });
   if (!row || row.restaurantId !== input.restaurantId || row.deviceId !== input.deviceId) return null;
 
-  if (row.status === "pending") {
-    const creds = await getXpayCredentials(row.restaurantId);
-    if (creds && row.linkId && !isXpaySandboxDemoPayUrl(row.payUrl)) {
-      const remote = await fetchXpayOrderStatus(creds, row.id);
+  const creds = await getXpayCredentials(row.restaurantId);
+  await expireStalePrepaidPayments(creds);
+
+  const afterExpire = await prisma.xpayPayment.findUnique({ where: { id: input.paymentId } });
+  if (!afterExpire) return null;
+
+  if (afterExpire.status === "pending") {
+    const prepaid = await prisma.prepaidOrder.findUnique({
+      where: { paymentId: afterExpire.id },
+      select: { createdAtIso: true, status: true },
+    });
+    if (prepaid?.status === "awaiting_payment") {
+      const ageMs = Date.now() - new Date(prepaid.createdAtIso).getTime();
+      if (ageMs >= PREPAID_ABANDON_TIMEOUT_MS) {
+        await expireStalePrepaidPayments(creds);
+      }
+    }
+    if (creds && afterExpire.linkId && !isXpaySandboxDemoPayUrl(afterExpire.payUrl)) {
+      const remote = await fetchXpayOrderStatus(creds, afterExpire.id);
       if (remote.ok && remote.classification === "paid") {
-        await markXpayPaymentPaid({ paymentId: row.id, notification: remote.raw });
+        await markXpayPaymentPaid({ paymentId: afterExpire.id, notification: remote.raw });
       } else if (remote.ok && remote.classification === "failed") {
         const ts = nowIso();
         await prisma.xpayPayment.update({
-          where: { id: row.id },
+          where: { id: afterExpire.id },
           data: { status: "failed", updatedAtIso: ts },
         });
+        await cancelPrepaidOrdersForPayments([afterExpire.id], "cancelled");
       }
     }
-  } else if (row.status === "paid" && !row.tillSettledAtIso) {
-    await settleXpayPayment(row.id);
+  } else if (afterExpire.status === "paid") {
+    await settleXpayPayment(afterExpire.id);
   }
 
   const fresh = await prisma.xpayPayment.findUnique({ where: { id: input.paymentId } });
   if (!fresh) return null;
+  const prepaid = await loadPrepaidForView(fresh.id);
   const qrDataUrl = fresh.status === "pending" ? await xpayQrDataUrl(fresh.payUrl) : null;
-  return toView(fresh, qrDataUrl);
+  return toView(fresh, qrDataUrl, prepaid);
 }
 
 /** Návrat z Nexi HPP — hostův telefon, bez device secret. Ověří stav u Nexi a uzavře Dotykačku. */
@@ -380,12 +642,16 @@ export async function confirmXpayReturn(paymentId: string): Promise<XpayPaymentV
   }
 
   const after = await prisma.xpayPayment.findUnique({ where: { id: row.id } });
-  if (after && after.status === "paid" && !after.tillSettledAtIso) {
-    await settleXpayPayment(after.id);
+  if (after && after.status === "paid") {
+    const prepaid = await prisma.prepaidOrder.findUnique({ where: { paymentId: after.id } });
+    if (prepaid || !after.tillSettledAtIso) {
+      await settleXpayPayment(after.id);
+    }
   }
 
   const fresh = await prisma.xpayPayment.findUnique({ where: { id: row.id } });
-  return fresh ? toView(fresh, null) : null;
+  if (!fresh) return null;
+  return toView(fresh, null, await loadPrepaidForView(fresh.id));
 }
 
 export async function cancelXpayPayment(input: {
@@ -407,6 +673,7 @@ export async function cancelXpayPayment(input: {
     where: { id: row.id, status: "pending" },
     data: { status: "cancelled", cancelledAtIso: ts, updatedAtIso: ts },
   });
+  await cancelPrepaidOrdersForPayments([row.id], "cancelled");
   return { ok: true };
 }
 
@@ -457,6 +724,7 @@ export async function completeSandboxDemoPayment(input: {
       where: { id: row.id },
       data: { status: "failed", updatedAtIso: ts },
     });
+    await cancelPrepaidOrdersForPayments([row.id], "cancelled");
   }
   return { ok: true as const, status: "failed" as const, amountCzk: Math.round(row.amountHalere / 100) };
 }

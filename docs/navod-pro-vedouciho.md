@@ -139,6 +139,8 @@ Platba kartou na tabletu. Záložka je jen u provozovny s Dotykačkou (u Storyou
 
 **Zapnout XPay / Vypnout XPay** — vypnutí schová platbu kartou na tabletu. Stav **aktivní** = host může platit. **nenapojeno** = chybí klíč. **Obnovit stav** jen znovu načte tuto stránku.
 
+**Platba předem** — volitelný režim jen u Dotykačky + aktivního XPay. Host nejdřív zaplatí kartou (QR na tabletu, platba na telefonu), teprve po úspěšné platbě jde objednávka do pokladny a kuchyně. Bez zaplacení se v Dotykačce nic neobjeví. Spropitné u checkoutu je povolené; hotovost na tabletu ne — **přivolání obsluhy** zůstává. Další kola objednávek zůstávají prepaid, dokud režim v adminu nevypnete. Když po kartě pokladna neodpoví, Tableflow zkouší znovu a zapíše chybu do auditu (automatický refund není). Nezaplacený QR po ~5 minutách vyprší. Vypnutí = klasický tok (objednávka hned, platba později).
+
 Sandbox z veřejné dokumentace Nexi je v eurech: Tableflow otevře platební stránku v eurech (částka z účtu se přepočte) a účet v Dotykačce uzavře v Kč. Ostrý český klíč z Dotypay ukáže stejnou stránku v korunách. Klíč do produkce nedávejte, dokud nemáte jít naostro.
 
 ---
