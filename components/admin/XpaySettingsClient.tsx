@@ -12,8 +12,9 @@ type XpayGet =
       hasApiKey: boolean;
       environment: "sandbox" | "production";
       disabled: boolean;
-      requirePrepaidOrder: boolean;
-      prepaidAvailable: boolean;
+      requirePrepaidOrder?: boolean;
+      /** false only when POS isn’t Dotykačka; omit/undefined = show (XPay tab is Dotykačka-only). */
+      prepaidAvailable?: boolean;
       lastOkAtIso: string | null;
       lastError: string | null;
     }
@@ -131,9 +132,9 @@ export function XpaySettingsClient({ restaurantId }: { restaurantId: string }) {
   };
 
   const ok = data && data.ok ? data : null;
+  const prepaidSectionVisible = Boolean(ok) && ok!.prepaidAvailable !== false;
   const canTogglePrepaid =
-    Boolean(ok) &&
-    ok!.prepaidAvailable &&
+    prepaidSectionVisible &&
     !ok!.disabled &&
     (ok!.hasApiKey || ok!.hasEnvFallback);
 
@@ -198,6 +199,45 @@ export function XpaySettingsClient({ restaurantId }: { restaurantId: string }) {
               {t("admin.xpay.refreshStatus")}
             </button>
           </div>
+          {/* XPay tab is Dotykačka-only — always show prepaid controls here (not buried under the API form). */}
+          {prepaidSectionVisible ? (
+            <div
+              style={{
+                marginBottom: 18,
+                padding: 14,
+                border: "1px solid var(--border)",
+                borderRadius: 12,
+                background: "var(--bg, transparent)",
+                display: "grid",
+                gap: 10,
+              }}
+            >
+              <h3 style={{ margin: 0, fontSize: "1rem" }}>{t("admin.xpay.prepaidTitle")}</h3>
+              <p className="textMuted2" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
+                {t("admin.xpay.prepaidIntro")}
+              </p>
+              <p className="textMuted2" style={{ margin: 0, fontSize: 13 }}>
+                {t("admin.xpay.status")}{" "}
+                <strong style={{ color: ok.requirePrepaidOrder ? "var(--success)" : undefined }}>
+                  {ok.requirePrepaidOrder ? t("admin.xpay.prepaidOn") : t("admin.xpay.prepaidOff")}
+                </strong>
+              </p>
+              {!canTogglePrepaid && !ok.requirePrepaidOrder ? (
+                <p className="textMuted2" style={{ margin: 0, fontSize: 12 }}>
+                  {t("admin.xpay.prepaidNeedXpay")}
+                </p>
+              ) : null}
+              <button
+                type="button"
+                className={ok.requirePrepaidOrder ? "chip" : "btnPrimary"}
+                disabled={prepaidToggling || (!canTogglePrepaid && !ok.requirePrepaidOrder)}
+                onClick={() => void onTogglePrepaid(!ok.requirePrepaidOrder)}
+                style={{ cursor: "pointer", justifySelf: "start" }}
+              >
+                {ok.requirePrepaidOrder ? t("admin.xpay.prepaidDisable") : t("admin.xpay.prepaidEnable")}
+              </button>
+            </div>
+          ) : null}
           <form onSubmit={(e) => void onSave(e)} style={{ display: "grid", gap: 10, maxWidth: 520 }}>
             <label style={{ display: "grid", gap: 4, fontSize: 13 }}>
               {t("admin.xpay.apiKey")}
@@ -225,42 +265,6 @@ export function XpaySettingsClient({ restaurantId }: { restaurantId: string }) {
               {saving ? t("admin.xpay.saving") : t("admin.xpay.save")}
             </button>
           </form>
-          {ok.prepaidAvailable ? (
-            <div
-              style={{
-                marginTop: 18,
-                paddingTop: 14,
-                borderTop: "1px solid var(--border)",
-                display: "grid",
-                gap: 10,
-              }}
-            >
-              <h3 style={{ margin: 0, fontSize: "1rem" }}>{t("admin.xpay.prepaidTitle")}</h3>
-              <p className="textMuted2" style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
-                {t("admin.xpay.prepaidIntro")}
-              </p>
-              <p className="textMuted2" style={{ margin: 0, fontSize: 13 }}>
-                {t("admin.xpay.status")}{" "}
-                <strong style={{ color: ok.requirePrepaidOrder ? "var(--success)" : undefined }}>
-                  {ok.requirePrepaidOrder ? t("admin.xpay.prepaidOn") : t("admin.xpay.prepaidOff")}
-                </strong>
-              </p>
-              {!canTogglePrepaid && !ok.requirePrepaidOrder ? (
-                <p className="textMuted2" style={{ margin: 0, fontSize: 12 }}>
-                  {t("admin.xpay.prepaidNeedXpay")}
-                </p>
-              ) : null}
-              <button
-                type="button"
-                className="chip"
-                disabled={prepaidToggling || (!canTogglePrepaid && !ok.requirePrepaidOrder)}
-                onClick={() => void onTogglePrepaid(!ok.requirePrepaidOrder)}
-                style={{ cursor: "pointer", justifySelf: "start" }}
-              >
-                {ok.requirePrepaidOrder ? t("admin.xpay.prepaidDisable") : t("admin.xpay.prepaidEnable")}
-              </button>
-            </div>
-          ) : null}
         </>
       ) : null}
     </section>
