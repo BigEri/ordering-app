@@ -31,6 +31,7 @@ import {
   parsePrepaidPosLines,
   parsePrepaidUiSnapshot,
   PREPAID_ABANDON_TIMEOUT_MS,
+  PREPAID_LINK_REUSE_WINDOW_MS,
   PREPAID_XPAY_LINK_EXPIRATION_HOURS,
   sumPrepaidLinesCzk,
   type PrepaidUiSnapshot,
@@ -332,10 +333,11 @@ export async function createCartXpayPayment(input: {
     });
     if (existing?.payment) {
       const ageMs = Date.now() - new Date(existing.createdAtIso).getTime();
+      // Jen double-tap (krátké okno). Delší reuse vracel starý Nexi link (často už EXPIRED).
       if (
         existing.status === "awaiting_payment" &&
         existing.payment.status === "pending" &&
-        ageMs < PREPAID_ABANDON_TIMEOUT_MS
+        ageMs < PREPAID_LINK_REUSE_WINDOW_MS
       ) {
         const qrDataUrl = await xpayQrDataUrl(existing.payment.payUrl);
         return {

@@ -1,12 +1,18 @@
 /**
  * Tableflow abandon: zruší pending prepaid + Nexi link po ~5 min (špička).
- * Nesmí se plést s Nexi `expirationDate` — tam je TTL v hodinách (viz Magento „Timeout Pay-By-Link“);
- * sub-hodinová expirace (5 min) na gateway často skončí jako už EXPIRED.
+ * Nesmí se plést s Nexi `expirationDate`.
+ *
+ * Magento „Timeout Pay-By-Link“ je jen nastavení CMS pluginu při generování z Magenta —
+ * nepřepisuje `expirationDate` z našeho API. Přesto držíme stejné TTL jako pay-later (24 h),
+ * které na produkci u Nexi funguje.
  */
 export const PREPAID_ABANDON_TIMEOUT_MS = 5 * 60 * 1000;
 
-/** Minimální TTL Pay-by-Link u Nexi/XPay (celé hodiny). Abandon řešíme sami dřív. */
-export const PREPAID_XPAY_LINK_EXPIRATION_HOURS = 1;
+/** Nexi Pay-by-Link TTL (celé hodiny) — stejné jako klasická platba stolu. */
+export const PREPAID_XPAY_LINK_EXPIRATION_HOURS = 24;
+
+/** Idempotence double-tap: znovu použít stejný pending link jen pár sekund (ne celý abandon). */
+export const PREPAID_LINK_REUSE_WINDOW_MS = 30 * 1000;
 
 export type PrepaidOrderStatus =
   | "awaiting_payment"

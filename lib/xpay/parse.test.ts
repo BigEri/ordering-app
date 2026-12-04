@@ -137,9 +137,10 @@ describe("formatXpayHttpError", () => {
 });
 
 describe("xpayLinkExpirationIso", () => {
-  it("returns ISO timestamp in the future", () => {
+  it("returns Nexi-safe ISO timestamp without milliseconds", () => {
     const from = Date.parse("2026-09-18T12:00:00.000Z");
-    expect(xpayLinkExpirationIso(from, 24)).toBe("2026-09-19T12:00:00.000Z");
-    expect(xpayLinkExpirationIso(from)).toBe("2026-09-19T12:00:00.000Z");
+    expect(xpayLinkExpirationIso(from, 24)).toBe("2026-09-19T12:00:00Z");
+    expect(xpayLinkExpirationIso(from)).toBe("2026-09-19T12:00:00Z");
+    expect(xpayLinkExpirationIso(from, 0.083)).toBe("2026-09-18T13:00:00Z"); // ceil to ≥1h
   });
 });

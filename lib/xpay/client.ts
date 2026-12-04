@@ -26,7 +26,7 @@ export type CreatePayByLinkInput = {
   resultUrl: string;
   cancelUrl: string;
   notificationUrl: string;
-  /** Výchozí 24 h; prepaid používá kratší expiraci (~5 min). */
+  /** Výchozí 24 h (prepaid i stůl — Nexi TTL v celých hodinách). */
   expirationHours?: number;
 };
 

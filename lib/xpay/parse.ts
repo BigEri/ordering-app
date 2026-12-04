@@ -104,9 +104,16 @@ export function formatXpayHttpError(status: number, text: string, json: unknown)
   return `XPay pay-by-link ${status}: ${snippet || "(prázdná odpověď)"}`;
 }
 
-/** Pay-by-Link expirace (Nexi vyžaduje expirationDate, max 90 dní). */
+/**
+ * Pay-by-Link expirace (Nexi max 90 dní).
+ * Formát dle API: `YYYY-MM-DDTHH:MM:SSZ` — bez milisekund (`toISOString()` posílá `.000Z`
+ * a některé terminály pak link berou jako EXPIRED / neplatný).
+ */
 export function xpayLinkExpirationIso(fromMs = Date.now(), hours = 24): string {
-  return new Date(fromMs + hours * 60 * 60 * 1000).toISOString();
+  const safeHours = Math.max(1, Math.ceil(hours));
+  const d = new Date(fromMs + safeHours * 60 * 60 * 1000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}T${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}Z`;
 }
 
 export function extractXpaySecurityToken(payload: unknown): string | null {
