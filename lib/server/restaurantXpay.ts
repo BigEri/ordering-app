@@ -10,6 +10,7 @@ export type RestaurantXpayPublic = {
   hasApiKey: boolean;
   environment: XpayEnvironment;
   disabled: boolean;
+  requirePrepaidOrder: boolean;
   createdAtIso: string | null;
   updatedAtIso: string;
   lastOkAtIso: string | null;
@@ -21,6 +22,7 @@ function toPublic(row: {
   apiKeyEnc: string;
   environment: string;
   disabled: number;
+  requirePrepaidOrder?: number | null;
   createdAtIso: string | null;
   updatedAtIso: string;
   lastOkAtIso: string | null;
@@ -31,6 +33,7 @@ function toPublic(row: {
     hasApiKey: Boolean(row.apiKeyEnc?.trim()),
     environment: parseXpayEnvironment(row.environment),
     disabled: row.disabled === 1,
+    requirePrepaidOrder: row.requirePrepaidOrder === 1,
     createdAtIso: row.createdAtIso,
     updatedAtIso: row.updatedAtIso,
     lastOkAtIso: row.lastOkAtIso,
@@ -115,7 +118,11 @@ export async function setRestaurantXpayDisabled(input: {
   const ts = nowIso();
   await prisma.restaurantXpay.update({
     where: { restaurantId: input.restaurantId.trim() },
-    data: { disabled: input.disabled ? 1 : 0, updatedAtIso: ts },
+    data: {
+      disabled: input.disabled ? 1 : 0,
+      ...(input.disabled ? { requirePrepaidOrder: 0 } : {}),
+      updatedAtIso: ts,
+    },
   });
   await recordIntegrationAuditEvent({
     type: input.disabled ? "xpay_disconnected" : "xpay_connected",
@@ -125,6 +132,58 @@ export async function setRestaurantXpayDisabled(input: {
     details: { disabled: input.disabled },
   });
   return { ok: true };
+}
+
+export async function setRestaurantXpayRequirePrepaid(input: {
+  restaurantId: string;
+  requirePrepaidOrder: boolean;
+  actorUserId: string | null;
+}): Promise<{ ok: true; requirePrepaidOrder: boolean } | { ok: false; error: string }> {
+  const rid = input.restaurantId.trim();
+  const row = await getRestaurantXpayRow(rid);
+  if (!row) return { ok: false, error: "XPay u této restaurace není nastavený." };
+  if (row.disabled) {
+    return { ok: false, error: "Nejdřív zapněte XPay — platba předem vyžaduje aktivní kartovou platbu." };
+  }
+  if (!row.hasApiKey) {
+    return { ok: false, error: "Nejdřív uložte XPay API klíč." };
+  }
+  const restaurant = await prisma.restaurant.findUnique({
+    where: { id: rid },
+    select: { pos: true },
+  });
+  if (restaurant?.pos !== "dotykacka") {
+    return { ok: false, error: "Platba předem je jen pro provozovny s Dotykačkou." };
+  }
+  const ts = nowIso();
+  await prisma.restaurantXpay.update({
+    where: { restaurantId: rid },
+    data: { requirePrepaidOrder: input.requirePrepaidOrder ? 1 : 0, updatedAtIso: ts },
+  });
+  await recordIntegrationAuditEvent({
+    type: "xpay_connected",
+    restaurantId: rid,
+    actorUserId: input.actorUserId?.trim() || null,
+    deviceId: null,
+    details: { requirePrepaidOrder: input.requirePrepaidOrder },
+  });
+  return { ok: true, requirePrepaidOrder: input.requirePrepaidOrder };
+}
+
+/** Veřejný flag pro kiosk — true jen když Dotykačka + aktivní XPay + přepínač. */
+export async function isRequirePrepaidOrderEnabled(restaurantId: string): Promise<boolean> {
+  const rid = restaurantId.trim();
+  if (!rid) return false;
+  const [restaurant, row] = await Promise.all([
+    prisma.restaurant.findUnique({ where: { id: rid }, select: { pos: true } }),
+    getRestaurantXpayRow(rid),
+  ]);
+  if (restaurant?.pos !== "dotykacka") return false;
+  if (!row || row.disabled || !row.requirePrepaidOrder) return false;
+  if (row.hasApiKey) return true;
+  // Env fallback jen u provozovny, která ho smí používat (stejně jako getXpayCredentials).
+  const { shouldUseEnvXpayFallback } = await import("../xpay/config");
+  return Boolean(process.env.XPAY_API_KEY?.trim()) && shouldUseEnvXpayFallback(rid);
 }
 
 export async function markRestaurantXpayOk(restaurantId: string): Promise<void> {

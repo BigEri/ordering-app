@@ -7,10 +7,12 @@ import { isPrismaMissingTableError } from "../../../../../../lib/server/prismaKn
 import {
   getRestaurantXpayRow,
   setRestaurantXpayDisabled,
+  setRestaurantXpayRequirePrepaid,
   upsertRestaurantXpaySettings,
 } from "../../../../../../lib/server/restaurantXpay";
 import { shouldUseEnvXpayFallback } from "../../../../../../lib/xpay/config";
 import { parseXpayEnvironment, xpayEnvApiKey } from "../../../../../../lib/xpay/env";
+import { parseRestaurantPos } from "../../../../../../lib/pos/restaurantPos";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +50,11 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     await assertRestaurantAccess(session, id);
     const exists = await prisma.restaurant.findUnique({ where: { id: id.trim() }, select: { id: true } });
     if (!exists) return NextResponse.json({ ok: false, error: "Neznámá restaurace." }, { status: 404 });
-    const row = await getRestaurantXpayRow(id);
+    const [row, restaurant] = await Promise.all([
+      getRestaurantXpayRow(id),
+      prisma.restaurant.findUnique({ where: { id: id.trim() }, select: { pos: true } }),
+    ]);
+    const pos = parseRestaurantPos(restaurant?.pos);
     return NextResponse.json({
       ok: true,
       hasRow: Boolean(row),
@@ -56,6 +62,8 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
       hasApiKey: row?.hasApiKey ?? false,
       environment: row?.environment ?? "sandbox",
       disabled: row?.disabled ?? false,
+      requirePrepaidOrder: row?.requirePrepaidOrder ?? false,
+      prepaidAvailable: pos === "dotykacka",
       lastOkAtIso: row?.lastOkAtIso ?? null,
       lastError: row?.lastError ?? null,
     });
@@ -92,7 +100,19 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
     const { id } = await ctx.params;
     if (!id?.trim()) return NextResponse.json({ ok: false, error: "Missing id" }, { status: 400 });
     await assertRestaurantAccess(session, id);
-    const body = (await req.json().catch(() => null)) as { disabled?: unknown } | null;
+    const body = (await req.json().catch(() => null)) as {
+      disabled?: unknown;
+      requirePrepaidOrder?: unknown;
+    } | null;
+    if (typeof body?.requirePrepaidOrder === "boolean") {
+      const result = await setRestaurantXpayRequirePrepaid({
+        restaurantId: id.trim(),
+        requirePrepaidOrder: body.requirePrepaidOrder,
+        actorUserId: session.userId,
+      });
+      if (!result.ok) return NextResponse.json({ ok: false, error: result.error }, { status: 400 });
+      return NextResponse.json({ ok: true, requirePrepaidOrder: result.requirePrepaidOrder });
+    }
     if (typeof body?.disabled !== "boolean") {
       return NextResponse.json({ ok: false, error: "Missing disabled" }, { status: 400 });
     }

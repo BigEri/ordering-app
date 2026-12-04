@@ -34,6 +34,7 @@ import { useAdminLanguage } from "../../components/admin/AdminLanguageProvider";
 import { localeTag } from "../../lib/i18n/messages";
 import { useMenuCart, type MenuCartState } from "../../components/MenuCartProvider";
 import { useOrders } from "../../components/OrdersProvider";
+import { XpayQrDialog, type XpayKioskPayment } from "../../components/XpayQrDialog";
 import { requestTableBillSyncBurst } from "../../lib/client/tableBillSync";
 import { markStoryousSessionOrder, rememberStoryousOrderId } from "../../lib/client/storyousKioskSession";
 import {
@@ -49,6 +50,7 @@ import {
   POS_QUEUE_ORDER_SENT,
   resetPendingOrderConfirmedState,
 } from "../../lib/pos/pendingPosQueue";
+import { postPosJsonData } from "../../lib/pos/postPosJson";
 import { postPosJsonResilient } from "../../lib/pos/postPosJsonResilient";
 import { buildDotykackaCustomizationAliasIndex, resolveDotykackaGroupLabel } from "../../lib/menu/dotykackaLabelMerge";
 import { publicMenuUrlFromAdmin } from "../../lib/admin/publicMenuPreviewUrl";
@@ -206,6 +208,7 @@ export function MenuBrowseClient({
     pairingExpiresAtIso,
     needsPairing,
     restaurantName: boundRestaurantName,
+    requirePrepaidOrder,
   } = usePosTableFields();
   const displayRestaurantName = (!adminPreview && boundRestaurantName?.trim()) || restaurantName;
   const { locale, t, availableLocales } = useLanguage();
@@ -221,10 +224,14 @@ export function MenuBrowseClient({
   const [orderConfirmLoading, setOrderConfirmLoading] = React.useState(false);
   const [cartPendingModal, setCartPendingModal] = React.useState<MenuCartState | null>(null);
   const [customizeItem, setCustomizeItem] = React.useState<MenuItemData | null>(null);
+  const [prepaidTipPct, setPrepaidTipPct] = React.useState<0 | 5 | 10 | 15>(0);
+  const [prepaidPayment, setPrepaidPayment] = React.useState<XpayKioskPayment | null>(null);
+  const prepaidClientRequestIdRef = React.useRef<string | null>(null);
   const orderPosErrRef = React.useRef<string | null>(null);
   const hasPendingOrderRef = React.useRef(false);
   const cartRef = React.useRef<HTMLElement | null>(null);
   const { addOrder } = useOrders();
+  const prepaidCheckout = Boolean(requirePrepaidOrder && !adminPreview);
 
   const [overrides, setOverrides] = React.useState<MenuOverridesPayload>(() =>
     initialMenuOverrides ?? EMPTY_MENU_OVERRIDES,
@@ -932,10 +939,27 @@ export function MenuBrowseClient({
     [cartEntries],
   );
 
+  const prepaidTipAmount = React.useMemo(
+    () => (prepaidTipPct > 0 ? Math.round((cartTotal * prepaidTipPct) / 100) : 0),
+    [cartTotal, prepaidTipPct],
+  );
+  const prepaidPayTotal = cartTotal + prepaidTipAmount;
+
   const cartBadgeCount = React.useMemo(
     () => cartEntries.reduce((sum, [, l]) => sum + l.qty, 0),
     [cartEntries],
   );
+
+  const newClientRequestId = React.useCallback(() => {
+    try {
+      if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+      }
+    } catch {
+      /* ignore */
+    }
+    return `prepaid-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }, []);
 
   const addToCartDirect = React.useCallback(
     (
@@ -1016,22 +1040,6 @@ export function MenuBrowseClient({
       return;
     }
 
-    // Objednávka už čeká ve frontě — znovu poslat tu samou (stejné clientRequestId), ne druhou kopii.
-    if (await hasPendingOrderConfirmed()) {
-      setOrderConfirmLoading(true);
-      try {
-        await flushPendingPosQueue();
-      } finally {
-        setOrderConfirmLoading(false);
-      }
-      if (await hasPendingOrderConfirmed()) {
-        hasPendingOrderRef.current = true;
-        setOrderPosErrorKey("pos.error.orderQueued");
-        setOrderPosErrorDetail(null);
-      }
-      return;
-    }
-
     const linesPos = linesBase.map(({ l, unitPriceCzk }) => {
       const snap = menuCartLineToSnapshot(l);
       const dk = buildDotykackaPosCustomizations(l.item, l.dotykackaPicks);
@@ -1053,6 +1061,65 @@ export function MenuBrowseClient({
     }
 
     const totalCzkPos = linesPos.reduce((sum, line) => sum + line.qty * line.unitPriceCzk, 0);
+
+    // Platba předem: nevolat order-confirmed / pendingPosQueue — až po XPay paid.
+    if (prepaidCheckout) {
+      setOrderConfirmLoading(true);
+      try {
+        if (!prepaidClientRequestIdRef.current) {
+          prepaidClientRequestIdRef.current = newClientRequestId();
+        }
+        const tipPct = prepaidTipPct;
+        const tipAmount = tipPct > 0 ? Math.round((totalCzkPos * tipPct) / 100) : 0;
+        const xr = await postPosJsonData<XpayKioskPayment>("/api/pos/xpay/create-prepaid-link", {
+          ...fields,
+          ...(restaurantId ? { restaurantId } : {}),
+          lines: linesPos,
+          totalCzk: totalCzkPos,
+          tipPct,
+          tipAmount,
+          locale,
+          clientRequestId: prepaidClientRequestIdRef.current,
+          uiSnapshot: { lines: linesStore.map(({ name, qty, unitPriceCzk }) => ({ name, qty, unitPriceCzk })), totalCzk: totalCzkPos },
+        });
+        if (xr.ok && xr.data.paymentId && xr.data.payUrl) {
+          setPrepaidPayment({ ...xr.data, prepaid: true });
+          setCartOpen(true);
+          return;
+        }
+        if (xr.ok) {
+          setOrderPosErrorKey("pos.error.prepaid");
+          setOrderPosErrorDetail(null);
+          return;
+        }
+        if (xr.kind === "network") {
+          setOrderPosErrorKey("pos.error.network");
+          setOrderPosErrorDetail(null);
+          return;
+        }
+        setOrderPosErrorKey("pos.error.prepaid");
+        setOrderPosErrorDetail(xr.detail ?? null);
+      } finally {
+        setOrderConfirmLoading(false);
+      }
+      return;
+    }
+
+    // Objednávka už čeká ve frontě — znovu poslat tu samou (stejné clientRequestId), ne druhou kopii.
+    if (await hasPendingOrderConfirmed()) {
+      setOrderConfirmLoading(true);
+      try {
+        await flushPendingPosQueue();
+      } finally {
+        setOrderConfirmLoading(false);
+      }
+      if (await hasPendingOrderConfirmed()) {
+        hasPendingOrderRef.current = true;
+        setOrderPosErrorKey("pos.error.orderQueued");
+        setOrderPosErrorDetail(null);
+      }
+      return;
+    }
 
     setOrderConfirmLoading(true);
     try {
@@ -1098,7 +1165,40 @@ export function MenuBrowseClient({
     } finally {
       setOrderConfirmLoading(false);
     }
-  }, [adminPreview, applyCart, applyPendingOrderReset, cartEntries, addOrder, locale, posTableFields, restaurantId]);
+  }, [
+    adminPreview,
+    applyCart,
+    cartEntries,
+    addOrder,
+    locale,
+    posTableFields,
+    restaurantId,
+    prepaidCheckout,
+    prepaidTipPct,
+    newClientRequestId,
+  ]);
+
+  const onPrepaidFulfilled = React.useCallback(
+    (payment: XpayKioskPayment) => {
+      const snap = payment.prepaidUiSnapshot;
+      const lines =
+        snap?.lines?.map((l) => ({ name: l.name, qty: l.qty, unitPriceCzk: l.unitPriceCzk })) ??
+        [];
+      const totalCzk = snap?.totalCzk ?? Math.max(0, payment.amountCzk - (payment.tipAmountCzk ?? 0));
+      if (lines.length > 0) {
+        addOrder({ lines, totalCzk });
+      }
+      prepaidClientRequestIdRef.current = null;
+      setPrepaidPayment(null);
+      applyCart(() => ({}), { skipPendingGuard: true });
+      setCartOpen(false);
+      setOrderConfirmedOpen(true);
+      setOrderPosErrorKey(null);
+      setOrderPosErrorDetail(null);
+      requestTableBillSyncBurst();
+    },
+    [addOrder, applyCart],
+  );
 
   React.useEffect(() => {
     const onQueueSent = (e: Event) => {
@@ -1714,6 +1814,42 @@ export function MenuBrowseClient({
                 <strong>{t("menu.order.total")}</strong>
                 <strong className="tabular-nums">{formatCzk(cartTotal)}</strong>
               </div>
+              {prepaidCheckout ? (
+                <div className="billTipBlock" style={{ marginBottom: 12 }}>
+                  <p className="textMuted2" style={{ margin: "0 0 8px", fontSize: 13, lineHeight: 1.45 }}>
+                    {t("menu.prepaid.payHint")}
+                  </p>
+                  <span className="billTipLabel" id="prepaid-tip-label">
+                    {t("bill.tip")}
+                  </span>
+                  <div className="billTipChips" role="group" aria-labelledby="prepaid-tip-label">
+                    {([0, 5, 10, 15] as const).map((pct) => {
+                      const amount = Math.round((cartTotal * pct) / 100);
+                      return (
+                        <button
+                          key={pct}
+                          type="button"
+                          className={`chip billTipChip ${prepaidTipPct === pct ? "chipActive billTipChip--active" : ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPrepaidTipPct(pct);
+                          }}
+                          style={{ cursor: "pointer" }}
+                        >
+                          <span>{pct} %</span>
+                          <span className="billTipChipAmount">{formatCzk(amount)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {prepaidTipAmount > 0 ? (
+                    <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8 }}>
+                      <span className="textMuted">{t("menu.prepaid.payTotal")}</span>
+                      <strong className="tabular-nums">{formatCzk(prepaidPayTotal)}</strong>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
               {orderPosErrorKey ? (
                 <p
                   role="alert"
@@ -1743,7 +1879,7 @@ export function MenuBrowseClient({
               <button
                 type="button"
                 className="btnPrimary"
-                disabled={cartEntries.length === 0 || orderConfirmLoading}
+                disabled={cartEntries.length === 0 || orderConfirmLoading || Boolean(prepaidPayment)}
                 onClick={(e) => {
                   e.stopPropagation();
                   void confirmOrder();
@@ -1751,12 +1887,33 @@ export function MenuBrowseClient({
                 style={{ width: "100%", cursor: "pointer" }}
                 title={adminPreview ? tAdminUi("admin.editor.previewConfirmTitle") : undefined}
               >
-                {orderConfirmLoading ? "…" : t("menu.order.confirm")}
+                {orderConfirmLoading
+                  ? "…"
+                  : prepaidCheckout
+                    ? t("menu.prepaid.confirmPay")
+                    : t("menu.order.confirm")}
               </button>
             </footer>
           </>
         ) : null}
       </aside>
+
+      {prepaidPayment ? (
+        <XpayQrDialog
+          payment={prepaidPayment}
+          tableFields={posTableFields()}
+          onClose={() => {
+            setPrepaidPayment(null);
+            // Nový pokus dostane nové clientRequestId (starý pending se zruší při create).
+            prepaidClientRequestIdRef.current = null;
+            void postPosJsonData("/api/pos/xpay/cancel", {
+              ...posTableFields(),
+              paymentId: prepaidPayment.paymentId,
+            });
+          }}
+          onPrepaidFulfilled={onPrepaidFulfilled}
+        />
+      ) : null}
 
       {orderConfirmedOpen ? (
         <div

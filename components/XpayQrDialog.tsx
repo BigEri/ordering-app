@@ -28,6 +28,13 @@ export type XpayKioskPayment = {
   split?: boolean;
   demoSandbox?: boolean;
   nexiSandbox?: boolean;
+  prepaid?: boolean;
+  orderConfirmed?: boolean;
+  prepaidStatus?: string | null;
+  prepaidUiSnapshot?: {
+    lines: Array<{ name: string; qty: number; unitPriceCzk: number }>;
+    totalCzk: number;
+  } | null;
 };
 
 function formatCzk(value: number) {
@@ -45,8 +52,11 @@ function mergePayment(prev: XpayKioskPayment, data: XpayKioskPayment): XpayKiosk
     ...prev,
     ...data,
     split: prev.split || data.split,
+    prepaid: prev.prepaid || data.prepaid,
     amountCzk: prev.amountCzk > 0 ? prev.amountCzk : data.amountCzk,
     tipAmountCzk: (prev.tipAmountCzk ?? 0) > 0 ? prev.tipAmountCzk : data.tipAmountCzk,
+    prepaidUiSnapshot: data.prepaidUiSnapshot ?? prev.prepaidUiSnapshot,
+    orderConfirmed: Boolean(data.orderConfirmed ?? prev.orderConfirmed),
   };
 }
 
@@ -73,11 +83,14 @@ export function XpayQrDialog({
   tableFields,
   onClose,
   onContinueSplit,
+  onPrepaidFulfilled,
 }: {
   payment: XpayKioskPayment;
   tableFields: Record<string, unknown>;
   onClose: () => void;
   onContinueSplit?: () => void;
+  /** Prepaid: po zaplacení + sync do Dotykačky — nepřesměrovávat na welcome. */
+  onPrepaidFulfilled?: (payment: XpayKioskPayment) => void;
 }) {
   const { t } = useLanguage();
   const { clearOrders, syncTableBillFromDotykacka } = useOrders();
@@ -91,6 +104,9 @@ export function XpayQrDialog({
   onContinueSplitRef.current = onContinueSplit;
   const onCloseRef = React.useRef(onClose);
   onCloseRef.current = onClose;
+  const onPrepaidFulfilledRef = React.useRef(onPrepaidFulfilled);
+  onPrepaidFulfilledRef.current = onPrepaidFulfilled;
+  const isPrepaid = Boolean(payment.prepaid);
   const clearOrdersRef = React.useRef(clearOrders);
   clearOrdersRef.current = clearOrders;
   const syncBillRef = React.useRef(syncTableBillFromDotykacka);
@@ -162,6 +178,39 @@ export function XpayQrDialog({
 
   React.useEffect(() => {
     if (phase !== "paid") return;
+
+    if (isPrepaid) {
+      let cancelled = false;
+      const run = async () => {
+        for (let i = 0; i < 12 && !cancelled; i += 1) {
+          const r = await postPosJsonData<XpayKioskPayment>("/api/pos/xpay/status", {
+            ...tableFieldsRef.current,
+            paymentId: current.paymentId,
+          });
+          if (cancelled) return;
+          if (r.ok) {
+            const merged = mergePayment(currentRef.current, r.data);
+            setCurrent(merged);
+            if (r.data.tillError) setTillError(r.data.tillError);
+            if (r.data.orderConfirmed || r.data.prepaidStatus === "fulfilled") {
+              setTillError(null);
+              if (!closedRef.current) {
+                closedRef.current = true;
+                onPrepaidFulfilledRef.current?.(merged);
+              }
+              return;
+            }
+            if (r.data.tillError && i >= 6) setTillError(r.data.tillError);
+          }
+          await waitMs(800);
+        }
+      };
+      void run();
+      return () => {
+        cancelled = true;
+      };
+    }
+
     markKioskBillPaidByXpay({
       amountCzk: current.amountCzk,
       tipAmountCzk: current.tipAmountCzk ?? 0,
@@ -249,9 +298,21 @@ export function XpayQrDialog({
     return () => {
       cancelled = true;
     };
-  }, [phase, current.paymentId, goWelcome, resumeSplit]);
+  }, [phase, current.paymentId, goWelcome, resumeSplit, isPrepaid]);
 
   const dismiss = React.useCallback(() => {
+    if (isPrepaid) {
+      if (phase === "paid" && (current.orderConfirmed || current.prepaidStatus === "fulfilled")) {
+        if (closedRef.current) return;
+        closedRef.current = true;
+        onPrepaidFulfilledRef.current?.(current);
+        return;
+      }
+      if (closedRef.current) return;
+      closedRef.current = true;
+      onCloseRef.current();
+      return;
+    }
     if (phase === "paid" && current.split) {
       resumeSplit();
       return;
@@ -263,7 +324,7 @@ export function XpayQrDialog({
     if (closedRef.current) return;
     closedRef.current = true;
     onCloseRef.current();
-  }, [phase, current.split, resumeSplit, goWelcome]);
+  }, [phase, current, current.split, resumeSplit, goWelcome, isPrepaid]);
 
   return (
     <div
@@ -290,7 +351,15 @@ export function XpayQrDialog({
             ) : null}
             {tillError ? (
               <p className="textMuted2" style={{ margin: 0, fontSize: 13 }}>
-                {tillError.includes("spropitné") ? t("bill.xpay.tipMissing") : t("bill.xpay.tillPending")}
+                {tillError.includes("spropitné")
+                  ? t("bill.xpay.tipMissing")
+                  : isPrepaid
+                    ? t("bill.xpay.prepaidFulfillPending")
+                    : t("bill.xpay.tillPending")}
+              </p>
+            ) : isPrepaid && !(current.orderConfirmed || current.prepaidStatus === "fulfilled") ? (
+              <p className="textMuted2" style={{ margin: 0, fontSize: 13 }}>
+                {t("bill.xpay.prepaidFulfillPending")}
               </p>
             ) : null}
             <div style={{ display: "flex", justifyContent: "flex-end" }}>

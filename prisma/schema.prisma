@@ -37,6 +37,7 @@ model Restaurant {
   storyous            RestaurantStoryous?
   xpay                RestaurantXpay?
   xpayPayments        XpayPayment[]
+  prepaidOrders       PrepaidOrder[]
   welcome             RestaurantWelcome?
   kioskDeviceBindings KioskDeviceBinding[]
   integrationAuditEvents IntegrationAuditEvent[]
@@ -268,6 +269,11 @@ model RestaurantXpay {
   /** sandbox | production */
   environment  String  @default("sandbox")
   disabled     Int     @default(0)
+  /**
+   * Platba předem: host nejdřív zaplatí XPay, teprve pak jde objednávka do Dotykačky.
+   * Jen smysluplné u Dotykačky + aktivního XPay.
+   */
+  requirePrepaidOrder Int @default(0)
   createdAtIso String?
   updatedAtIso String
   lastOkAtIso  String?
@@ -303,10 +309,44 @@ model XpayPayment {
   /** JSON výběru položek (split); null = platba celého stolu. */
   splitItemsJson  String?
 
-  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant    @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  prepaidOrder PrepaidOrder?
 
   @@index([restaurantId, status, createdAtIso], map: "idx_xpay_payment_restaurant")
   @@index([deviceId, status], map: "idx_xpay_payment_device")
+}
+
+/**
+ * Čekající prepaid objednávka — řádky košíku vázané na XpayPayment.
+ * Do Dotykačky se syncuje až po `paid`.
+ */
+model PrepaidOrder {
+  paymentId       String  @id
+  restaurantId    String
+  deviceId        String
+  tableId         String
+  tableLabel      String?
+  /** POS lines (menuItemId, qty, unitPriceCzk, customizations…). */
+  linesJson       String
+  totalCzk        Int
+  tipPct          Int     @default(0)
+  tipAmountCzk    Int     @default(0)
+  clientRequestId String?
+  /** Snapshot pro UI potvrzení po fulfill (jména řádků). */
+  uiSnapshotJson  String?
+  /** awaiting_payment | paid_fulfilling | fulfilled | fulfill_failed | expired | cancelled */
+  status          String  @default("awaiting_payment")
+  fulfilledAtIso  String?
+  fulfillError    String?
+  createdAtIso    String
+  updatedAtIso    String
+
+  payment    XpayPayment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  restaurant Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@index([restaurantId, status, createdAtIso], map: "idx_prepaid_order_restaurant")
+  @@index([deviceId, status], map: "idx_prepaid_order_device")
+  @@index([clientRequestId], map: "idx_prepaid_order_client_request")
 }
 
 model RestaurantStoryous {

@@ -381,6 +381,8 @@ type DeviceTableContextValue = {
   restaurantName: string | null;
   /** Pokladna provozovny z vazby tabletu — karta na Storyous jde jen jako žádost o účet. */
   tillSource: "dotykacka" | "storyous" | null;
+  /** Platba předem (Dotykačka + XPay): objednávka do pokladny až po kartě. */
+  requirePrepaidOrder: boolean;
 };
 
 const DeviceTableContext = React.createContext<DeviceTableContextValue | null>(null);
@@ -396,6 +398,7 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
   const [menuRestaurantId, setMenuRestaurantId] = React.useState<string | null>(null);
   const [boundRestaurantName, setBoundRestaurantName] = React.useState<string | null>(null);
   const [tillSource, setTillSource] = React.useState<"dotykacka" | "storyous" | null>(null);
+  const [requirePrepaidOrder, setRequirePrepaidOrder] = React.useState(false);
   const [pairingCode, setPairingCode] = React.useState<string | null>(null);
   const [pairingExpiresAtIso, setPairingExpiresAtIso] = React.useState<string | null>(null);
   const [needsPairing, setNeedsPairing] = React.useState(false);
@@ -408,6 +411,7 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
     restaurantId?: string | null;
     restaurantName?: string | null;
     pos?: "dotykacka" | "storyous" | null;
+    requirePrepaidOrder?: boolean | null;
     deviceSecret?: string | null;
   } | null;
 
@@ -418,6 +422,7 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
     setMenuRestaurantId(rid);
     setBoundRestaurantName(name);
     setTillSource(pos);
+    setRequirePrepaidOrder(Boolean(binding?.requirePrepaidOrder) && pos === "dotykacka");
   }, []);
 
   const applyDeviceSecret = React.useCallback((secret: string | null | undefined) => {
@@ -716,8 +721,21 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
       posTableFields,
       restaurantName: boundRestaurantName,
       tillSource,
+      requirePrepaidOrder,
     }),
-    [deviceId, tableId, tableLabel, ready, pairingCode, pairingExpiresAtIso, needsPairing, posTableFields, boundRestaurantName, tillSource],
+    [
+      deviceId,
+      tableId,
+      tableLabel,
+      ready,
+      pairingCode,
+      pairingExpiresAtIso,
+      needsPairing,
+      posTableFields,
+      boundRestaurantName,
+      tillSource,
+      requirePrepaidOrder,
+    ],
   );
 
   return <DeviceTableContext.Provider value={value}>{children}</DeviceTableContext.Provider>;
@@ -734,6 +752,7 @@ const POS_TABLE_FIELDS_FALLBACK: DeviceTableContextValue = {
   needsPairing: false,
   restaurantName: null,
   tillSource: null,
+  requirePrepaidOrder: false,
   posTableFields: () => ({ tableId: "1", tableLabel: "Stůl 1", deviceId: "", restaurantId: null }),
 };
 

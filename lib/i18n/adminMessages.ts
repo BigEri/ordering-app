@@ -522,6 +522,14 @@ export const ADMIN_MESSAGES: Record<AdminLocale, Record<string, string>> = {
   "admin.xpay.saved": "XPay uložen.",
   "admin.xpay.saveFailed": "Uložení selhalo.",
   "admin.xpay.toggleFailed": "Změna stavu selhala.",
+  "admin.xpay.prepaidTitle": "Platba předem",
+  "admin.xpay.prepaidIntro":
+    "Když je zapnuto, host nejdřív zaplatí kartou (QR na tabletu) a teprve po úspěšné platbě jde objednávka do Dotykačky. Bez zaplacení kuchyně nic nevidí. Další kola objednávek zůstávají prepaid, dokud režim nevypnete. Spropitné u checkoutu je povolené; hotovost na tabletu ne — přivolání obsluhy zůstává.",
+  "admin.xpay.prepaidEnable": "Zapnout platbu předem",
+  "admin.xpay.prepaidDisable": "Vypnout platbu předem",
+  "admin.xpay.prepaidOn": "zapnuto — objednávka do pokladny až po kartě",
+  "admin.xpay.prepaidOff": "vypnuto — klasický tok (objednávka hned, platba později)",
+  "admin.xpay.prepaidNeedXpay": "Platbu předem lze zapnout jen při aktivním XPay s API klíčem.",
 
   // ── admin.storyous ──
   "admin.storyous.title": "Storyous",
@@ -1210,6 +1218,14 @@ export const ADMIN_MESSAGES: Record<AdminLocale, Record<string, string>> = {
   "admin.xpay.saved": "XPay saved.",
   "admin.xpay.saveFailed": "Save failed.",
   "admin.xpay.toggleFailed": "Could not change status.",
+  "admin.xpay.prepaidTitle": "Pay in advance",
+  "admin.xpay.prepaidIntro":
+    "When enabled, the guest pays by card first (QR on the tablet) and only then is the order sent to Dotykačka. Kitchen sees nothing until payment succeeds. Further rounds stay prepaid until you turn this off. Tips are allowed at checkout; cash on the tablet is not — calling staff remains available.",
+  "admin.xpay.prepaidEnable": "Enable pay in advance",
+  "admin.xpay.prepaidDisable": "Disable pay in advance",
+  "admin.xpay.prepaidOn": "on — order reaches the till only after card payment",
+  "admin.xpay.prepaidOff": "off — classic flow (order now, pay later)",
+  "admin.xpay.prepaidNeedXpay": "Pay in advance requires active XPay with an API key.",
 
   "admin.storyous.title": "Storyous",
   "admin.storyous.intro": "Connect this restaurant to the Storyous till. Client ID and Secret belong in the server environment (Vercel → Environment Variables, locally .env.local). Enter Merchant ID and Place ID here. Tablets pair to Storyous tables. Orders, extras, and labels go to the till.",

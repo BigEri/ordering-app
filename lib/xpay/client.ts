@@ -26,6 +26,8 @@ export type CreatePayByLinkInput = {
   resultUrl: string;
   cancelUrl: string;
   notificationUrl: string;
+  /** Výchozí 24 h; prepaid používá kratší expiraci (~5 min). */
+  expirationHours?: number;
 };
 
 export type CreatePayByLinkResult =
@@ -89,7 +91,7 @@ export async function createXpayPayByLink(
       cancelUrl: input.cancelUrl,
       notificationUrl: input.notificationUrl,
     },
-    expirationDate: xpayLinkExpirationIso(),
+    expirationDate: xpayLinkExpirationIso(Date.now(), input.expirationHours ?? 24),
   };
 
   const posted = await xpayFetch(creds, "/orders/paybylink", { method: "POST", body });
