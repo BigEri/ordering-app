@@ -4,6 +4,7 @@ import {
   parsePrepaidPosLines,
   parsePrepaidUiSnapshot,
   PREPAID_ABANDON_TIMEOUT_MS,
+  PREPAID_XPAY_LINK_EXPIRATION_HOURS,
   sumPrepaidLinesCzk,
 } from "./prepaidParse";
 
@@ -50,8 +51,9 @@ describe("parsePrepaidUiSnapshot", () => {
   });
 });
 
-describe("PREPAID_ABANDON_TIMEOUT_MS", () => {
-  it("is about five minutes", () => {
+describe("prepaid timeouts", () => {
+  it("keeps short Tableflow abandon and whole-hour Nexi link TTL", () => {
     expect(PREPAID_ABANDON_TIMEOUT_MS).toBe(5 * 60 * 1000);
+    expect(PREPAID_XPAY_LINK_EXPIRATION_HOURS).toBeGreaterThanOrEqual(1);
   });
 });

@@ -91,7 +91,11 @@ export async function createXpayPayByLink(
       cancelUrl: input.cancelUrl,
       notificationUrl: input.notificationUrl,
     },
-    expirationDate: xpayLinkExpirationIso(Date.now(), input.expirationHours ?? 24),
+    // Nexi Pay-by-Link timeout je v praxi v celých hodinách; sub-hodina → často EXPIRED.
+    expirationDate: xpayLinkExpirationIso(
+      Date.now(),
+      Math.max(1, Math.ceil(input.expirationHours ?? 24)),
+    ),
   };
 
   const posted = await xpayFetch(creds, "/orders/paybylink", { method: "POST", body });

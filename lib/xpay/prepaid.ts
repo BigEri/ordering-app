@@ -14,6 +14,7 @@ import {
 
 export {
   PREPAID_ABANDON_TIMEOUT_MS,
+  PREPAID_XPAY_LINK_EXPIRATION_HOURS,
   parsePrepaidPosLines,
   parsePrepaidUiSnapshot,
   prepaidIsActive,
