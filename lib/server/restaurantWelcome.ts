@@ -2,104 +2,157 @@ import { parseWelcomeLayoutPreset, type WelcomeLayoutPreset } from "../menu/welc
 import { uniqueWelcomeImageUrls } from "../menu/welcomeShowcaseSlots";
 import { WELCOME_SHOWCASE_IMAGE_URLS } from "../menu/welcomeShowcaseImages";
 import { parseWelcomeMenuItemRef } from "../menu/welcomeMenuItemRef";
+import {
+  flattenWelcomeScreenUrls,
+  normalizeWelcomeScreensInput,
+  parseWelcomeRotateIntervalSec,
+  resolveWelcomeScreens,
+  welcomeScreensToJson,
+  WELCOME_DEFAULT_ROTATE_INTERVAL_SEC,
+  WELCOME_MAX_URLS_PER_SCREEN,
+  type WelcomeScreenConfig,
+} from "../menu/welcomeScreens";
 import { isAllowedWelcomeImageUrl, tryDeleteStoredWelcomeImage } from "./welcomeImageStorage";
 import { resolveWelcomeMenuItemPhotos, type WelcomeMenuItemPhoto } from "./welcomeMenuItemPhotos";
 import { nowIso } from "./db";
 import { prisma } from "./prisma";
 
-export type { WelcomeLayoutPreset };
-
-const MAX_URLS = 6;
+export type { WelcomeLayoutPreset, WelcomeScreenConfig };
 
 function defaultUrls(): string[] {
   const u = [...WELCOME_SHOWCASE_IMAGE_URLS];
-  if (u.length >= 3) return u.slice(0, 6);
+  if (u.length >= 3) return u.slice(0, WELCOME_MAX_URLS_PER_SCREEN);
   while (u.length < 3 && WELCOME_SHOWCASE_IMAGE_URLS.length > 0) {
     u.push(WELCOME_SHOWCASE_IMAGE_URLS[u.length % WELCOME_SHOWCASE_IMAGE_URLS.length]!);
   }
-  return u.slice(0, MAX_URLS);
+  return u.slice(0, WELCOME_MAX_URLS_PER_SCREEN);
 }
 
-function normalizePreset(raw: string | null | undefined): WelcomeLayoutPreset {
-  return parseWelcomeLayoutPreset(raw);
+function defaultScreens(): WelcomeScreenConfig[] {
+  return [{ layoutPreset: "mosaic", imageUrls: defaultUrls() }];
 }
 
 function isAllowedWelcomeEntry(value: string, restaurantId: string): boolean {
   return parseWelcomeMenuItemRef(value) != null || isAllowedWelcomeImageUrl(value, restaurantId);
 }
 
-export function getWelcomeShowcaseForPublic(restaurantId: string | null): {
-  imageUrls: string[];
-  layoutPreset: WelcomeLayoutPreset;
-} {
-  const rid = restaurantId?.trim() ?? "";
-  if (!rid) {
-    return { imageUrls: defaultUrls(), layoutPreset: "mosaic" };
-  }
-  // NOTE: kept sync signature; Prisma version is async. Prefer `getWelcomeShowcaseForPublicAsync`.
-  throw new Error("Use getWelcomeShowcaseForPublicAsync (Prisma refactor)");
-}
-
-export async function getWelcomeShowcaseForPublicAsync(
-  restaurantId: string | null,
-): Promise<{ imageUrls: string[]; layoutPreset: WelcomeLayoutPreset }> {
-  const rid = restaurantId?.trim() ?? "";
-  if (!rid) return { imageUrls: defaultUrls(), layoutPreset: "mosaic" };
-  const row = await prisma.restaurantWelcome.findUnique({
-    where: { restaurantId: rid },
-    select: { layoutPreset: true, imageUrlsJson: true },
-  });
-  if (!row) return { imageUrls: defaultUrls(), layoutPreset: "mosaic" };
-  let urls: string[] = [];
-  try {
-    const parsed = JSON.parse(String(row.imageUrlsJson ?? "[]")) as unknown;
-    if (Array.isArray(parsed)) {
-      urls = parsed
-        .map((x) => (typeof x === "string" ? x.trim() : ""))
-        .filter((x) => x && isAllowedWelcomeEntry(x, rid));
-    }
-  } catch {
-    urls = [];
-  }
-  const photos = await resolveWelcomeMenuItemPhotos(rid, urls);
-  urls = uniqueWelcomeImageUrls(
-    urls
+async function resolveScreenUrlsForPublic(
+  restaurantId: string,
+  screen: WelcomeScreenConfig,
+): Promise<WelcomeScreenConfig> {
+  const allowed = screen.imageUrls.filter((u) => u && isAllowedWelcomeEntry(u, restaurantId));
+  const photos = await resolveWelcomeMenuItemPhotos(restaurantId, allowed);
+  const urls = uniqueWelcomeImageUrls(
+    allowed
       .map((u) => {
         const itemId = parseWelcomeMenuItemRef(u);
         return itemId == null ? u : (photos.get(itemId)?.imageUrl ?? "");
       })
       .filter(Boolean),
-  );
-  if (urls.length === 0) urls = defaultUrls();
-  return { imageUrls: urls.slice(0, MAX_URLS), layoutPreset: normalizePreset(row.layoutPreset) };
+  ).slice(0, WELCOME_MAX_URLS_PER_SCREEN);
+  return { layoutPreset: screen.layoutPreset, imageUrls: urls };
+}
+
+export type WelcomeShowcasePublic = {
+  screens: WelcomeScreenConfig[];
+  rotateIntervalSec: number;
+  /** Legacy convenience — první obrazovka (pro starší volající). */
+  imageUrls: string[];
+  layoutPreset: WelcomeLayoutPreset;
+};
+
+export function getWelcomeShowcaseForPublic(restaurantId: string | null): WelcomeShowcasePublic {
+  const rid = restaurantId?.trim() ?? "";
+  if (!rid) {
+    const screens = defaultScreens();
+    return {
+      screens,
+      rotateIntervalSec: WELCOME_DEFAULT_ROTATE_INTERVAL_SEC,
+      imageUrls: screens[0]!.imageUrls,
+      layoutPreset: screens[0]!.layoutPreset,
+    };
+  }
+  throw new Error("Use getWelcomeShowcaseForPublicAsync (Prisma refactor)");
+}
+
+export async function getWelcomeShowcaseForPublicAsync(
+  restaurantId: string | null,
+): Promise<WelcomeShowcasePublic> {
+  const rid = restaurantId?.trim() ?? "";
+  if (!rid) {
+    const screens = defaultScreens();
+    return {
+      screens,
+      rotateIntervalSec: WELCOME_DEFAULT_ROTATE_INTERVAL_SEC,
+      imageUrls: screens[0]!.imageUrls,
+      layoutPreset: screens[0]!.layoutPreset,
+    };
+  }
+
+  const row = await prisma.restaurantWelcome.findUnique({
+    where: { restaurantId: rid },
+    select: { layoutPreset: true, imageUrlsJson: true, screensJson: true, rotateIntervalSec: true },
+  });
+  if (!row) {
+    const screens = defaultScreens();
+    return {
+      screens,
+      rotateIntervalSec: WELCOME_DEFAULT_ROTATE_INTERVAL_SEC,
+      imageUrls: screens[0]!.imageUrls,
+      layoutPreset: screens[0]!.layoutPreset,
+    };
+  }
+
+  const rotateIntervalSec = parseWelcomeRotateIntervalSec(row.rotateIntervalSec);
+  let screens = resolveWelcomeScreens({
+    screensJson: row.screensJson,
+    layoutPreset: row.layoutPreset,
+    imageUrlsJson: row.imageUrlsJson,
+  });
+
+  screens = await Promise.all(screens.map((s) => resolveScreenUrlsForPublic(rid, s)));
+  // Obrazovky bez jakékoli fotky vynecháme; když nic nezůstane, výchozí mozaika.
+  screens = screens.filter((s) => s.imageUrls.length > 0);
+  if (screens.length === 0) screens = defaultScreens();
+
+  const first = screens[0]!;
+  return {
+    screens,
+    rotateIntervalSec,
+    imageUrls: first.imageUrls,
+    layoutPreset: first.layoutPreset,
+  };
 }
 
 export async function getRestaurantWelcomeRow(restaurantId: string): Promise<{
   layoutPreset: WelcomeLayoutPreset;
   imageUrls: string[];
+  screens: WelcomeScreenConfig[];
+  rotateIntervalSec: number;
 } | null> {
   const rid = restaurantId.trim();
   if (!rid) return null;
   const row = await prisma.restaurantWelcome.findUnique({
     where: { restaurantId: rid },
-    select: { layoutPreset: true, imageUrlsJson: true },
+    select: { layoutPreset: true, imageUrlsJson: true, screensJson: true, rotateIntervalSec: true },
   });
   if (!row) return null;
-  let urls: string[] = [];
-  try {
-    const parsed = JSON.parse(String(row.imageUrlsJson ?? "[]")) as unknown;
-    if (Array.isArray(parsed)) {
-      urls = parsed
-        .map((x) => (typeof x === "string" ? x.trim() : ""))
-        .filter(Boolean)
-        .slice(0, MAX_URLS);
-    }
-  } catch {
-    urls = [];
-  }
+
+  const screens = resolveWelcomeScreens({
+    screensJson: row.screensJson,
+    layoutPreset: row.layoutPreset,
+    imageUrlsJson: row.imageUrlsJson,
+  }).map((s) => ({
+    layoutPreset: s.layoutPreset,
+    imageUrls: s.imageUrls.filter(Boolean).slice(0, WELCOME_MAX_URLS_PER_SCREEN),
+  }));
+
+  const first = screens[0] ?? { layoutPreset: parseWelcomeLayoutPreset(row.layoutPreset), imageUrls: [] };
   return {
-    layoutPreset: normalizePreset(row.layoutPreset),
-    imageUrls: urls,
+    layoutPreset: first.layoutPreset,
+    imageUrls: first.imageUrls,
+    screens,
+    rotateIntervalSec: parseWelcomeRotateIntervalSec(row.rotateIntervalSec),
   };
 }
 
@@ -107,6 +160,8 @@ export async function getRestaurantWelcomeRow(restaurantId: string): Promise<{
 export async function getRestaurantWelcomeForAdmin(restaurantId: string): Promise<{
   layoutPreset: WelcomeLayoutPreset;
   imageUrls: string[];
+  screens: WelcomeScreenConfig[];
+  rotateIntervalSec: number;
   hasCustomRow: boolean;
   /** Aktuální fotky jídel pro řádky `menu-item:` (náhled v editoru). */
   menuItemPhotos: Record<string, WelcomeMenuItemPhoto>;
@@ -121,10 +176,13 @@ export async function getRestaurantWelcomeForAdmin(restaurantId: string): Promis
     const pub = await getWelcomeShowcaseForPublicAsync(rid);
     return { ...pub, hasCustomRow: false, menuItemPhotos: {} };
   }
-  const photos = await resolveWelcomeMenuItemPhotos(rid, raw.imageUrls);
+  const allUrls = flattenWelcomeScreenUrls(raw.screens);
+  const photos = await resolveWelcomeMenuItemPhotos(rid, allUrls);
   return {
     layoutPreset: raw.layoutPreset,
     imageUrls: raw.imageUrls,
+    screens: raw.screens,
+    rotateIntervalSec: raw.rotateIntervalSec,
     hasCustomRow: true,
     menuItemPhotos: Object.fromEntries(photos),
   };
@@ -132,35 +190,79 @@ export async function getRestaurantWelcomeForAdmin(restaurantId: string): Promis
 
 export async function upsertRestaurantWelcome(opts: {
   restaurantId: string;
-  layoutPreset: WelcomeLayoutPreset;
-  imageUrls: string[];
+  layoutPreset?: WelcomeLayoutPreset | string;
+  imageUrls?: string[];
+  screens?: WelcomeScreenConfig[];
+  rotateIntervalSec?: number;
   updatedByUserId: string | null;
-}): Promise<{ savedUrls: string[]; rejectedUrls: string[] }> {
+}): Promise<{ savedUrls: string[]; rejectedUrls: string[]; screens: WelcomeScreenConfig[]; rotateIntervalSec: number }> {
   const rid = opts.restaurantId.trim();
-  if (!rid) return { savedUrls: [], rejectedUrls: [] };
-  const rejectedUrls: string[] = [];
-  const cleaned: string[] = [];
-  for (const u of uniqueWelcomeImageUrls(opts.imageUrls)) {
-    if (!isAllowedWelcomeEntry(u, rid)) {
-      rejectedUrls.push(u);
-      continue;
-    }
-    cleaned.push(u);
-    if (cleaned.length >= MAX_URLS) break;
+  if (!rid) {
+    return {
+      savedUrls: [],
+      rejectedUrls: [],
+      screens: defaultScreens(),
+      rotateIntervalSec: WELCOME_DEFAULT_ROTATE_INTERVAL_SEC,
+    };
   }
-  const prev = await getRestaurantWelcomeRow(rid);
-  const removed = (prev?.imageUrls ?? []).filter((u) => !cleaned.includes(u) && parseWelcomeMenuItemRef(u) == null);
 
-  const urlsJson = JSON.stringify(cleaned);
-  const preset = parseWelcomeLayoutPreset(opts.layoutPreset);
+  const screensIn = normalizeWelcomeScreensInput({
+    screens: opts.screens,
+    layoutPreset: opts.layoutPreset,
+    imageUrls: opts.imageUrls,
+  });
+
+  const rejectedUrls: string[] = [];
+  const cleanedScreens: WelcomeScreenConfig[] = [];
+  for (const screen of screensIn) {
+    const cleaned: string[] = [];
+    for (const u of uniqueWelcomeImageUrls(screen.imageUrls)) {
+      if (!isAllowedWelcomeEntry(u, rid)) {
+        rejectedUrls.push(u);
+        continue;
+      }
+      cleaned.push(u);
+      if (cleaned.length >= WELCOME_MAX_URLS_PER_SCREEN) break;
+    }
+    cleanedScreens.push({ layoutPreset: parseWelcomeLayoutPreset(screen.layoutPreset), imageUrls: cleaned });
+  }
+  if (cleanedScreens.length === 0) {
+    cleanedScreens.push({ layoutPreset: "mosaic", imageUrls: [] });
+  }
+
+  const rotateIntervalSec = parseWelcomeRotateIntervalSec(opts.rotateIntervalSec);
+  const first = cleanedScreens[0]!;
+  const allUrls = flattenWelcomeScreenUrls(cleanedScreens);
+
+  const prev = await getRestaurantWelcomeRow(rid);
+  const prevUrls = prev ? flattenWelcomeScreenUrls(prev.screens) : [];
+  const removed = prevUrls.filter((u) => !allUrls.includes(u) && parseWelcomeMenuItemRef(u) == null);
+
+  const urlsJson = JSON.stringify(first.imageUrls);
+  const screensJson = welcomeScreensToJson(cleanedScreens);
   const ts = nowIso();
   await prisma.restaurantWelcome.upsert({
     where: { restaurantId: rid },
-    update: { layoutPreset: preset, imageUrlsJson: urlsJson, updatedAtIso: ts, updatedByUserId: opts.updatedByUserId },
-    create: { restaurantId: rid, layoutPreset: preset, imageUrlsJson: urlsJson, updatedAtIso: ts, updatedByUserId: opts.updatedByUserId },
+    update: {
+      layoutPreset: first.layoutPreset,
+      imageUrlsJson: urlsJson,
+      screensJson,
+      rotateIntervalSec,
+      updatedAtIso: ts,
+      updatedByUserId: opts.updatedByUserId,
+    },
+    create: {
+      restaurantId: rid,
+      layoutPreset: first.layoutPreset,
+      imageUrlsJson: urlsJson,
+      screensJson,
+      rotateIntervalSec,
+      updatedAtIso: ts,
+      updatedByUserId: opts.updatedByUserId,
+    },
   });
   for (const url of removed) {
     await tryDeleteStoredWelcomeImage(url);
   }
-  return { savedUrls: cleaned, rejectedUrls };
+  return { savedUrls: allUrls, rejectedUrls, screens: cleanedScreens, rotateIntervalSec };
 }

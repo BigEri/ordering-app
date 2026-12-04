@@ -12,6 +12,13 @@ import { parseWelcomeMenuItemRef, welcomeMenuItemRef } from "../../../lib/menu/w
 import { WELCOME_SHOWCASE_IMAGE_URLS } from "../../../lib/menu/welcomeShowcaseImages";
 import { uniqueWelcomeImageUrls, welcomeLayoutVisibleSlotCount } from "../../../lib/menu/welcomeShowcaseSlots";
 import {
+  parseWelcomeRotateIntervalSec,
+  WELCOME_DEFAULT_ROTATE_INTERVAL_SEC,
+  WELCOME_MAX_SCREENS,
+  WELCOME_MAX_URLS_PER_SCREEN,
+  type WelcomeScreenConfig,
+} from "../../../lib/menu/welcomeScreens";
+import {
   formatUploadSizeMb,
   isWelcomeUploadTooLarge,
   WELCOME_UPLOAD_MAX_LABEL,
@@ -33,12 +40,21 @@ type WelcomePayload = {
   ok?: boolean;
   layoutPreset?: string;
   imageUrls?: string[];
+  screens?: Array<{ layoutPreset?: string; imageUrls?: unknown }>;
+  rotateIntervalSec?: number;
   hasCustomRow?: boolean;
   menuItemPhotos?: Record<string, MenuItemPhotoRef>;
   rejectedUrls?: string[];
   savedCount?: number;
   error?: string;
 };
+
+type EditorScreen = {
+  layoutPreset: WelcomeLayoutPreset;
+  imageUrls: string[];
+};
+
+type SlotTarget = { screenIdx: number; slotIdx: number };
 
 /** V editoru vždy aspoň jeden řádek — po smazání všech jinak zmizí vstupy a nejde nahrát fotku. */
 function editorImageSlots(urls: string[]): string[] {
@@ -47,6 +63,35 @@ function editorImageSlots(urls: string[]): string[] {
 
 function cleanedUrlsFromEditor(urls: string[]): string[] {
   return urls.map((x) => x.trim()).filter(Boolean);
+}
+
+function emptyEditorScreen(layoutPreset: WelcomeLayoutPreset = "mosaic"): EditorScreen {
+  return { layoutPreset, imageUrls: editorImageSlots([]) };
+}
+
+function screensForSave(screens: readonly EditorScreen[]): WelcomeScreenConfig[] {
+  return screens.slice(0, WELCOME_MAX_SCREENS).map((s) => ({
+    layoutPreset: s.layoutPreset,
+    imageUrls: cleanedUrlsFromEditor(s.imageUrls).slice(0, WELCOME_MAX_URLS_PER_SCREEN),
+  }));
+}
+
+function normalizePayloadToEditorScreens(j: WelcomePayload): EditorScreen[] {
+  if (Array.isArray(j.screens) && j.screens.length > 0) {
+    return j.screens.slice(0, WELCOME_MAX_SCREENS).map((s) => {
+      const layoutPreset = parseWelcomeLayoutPreset(typeof s.layoutPreset === "string" ? s.layoutPreset : "");
+      const urls = Array.isArray(s.imageUrls)
+        ? s.imageUrls.map((x) => (typeof x === "string" ? x : "")).slice(0, WELCOME_MAX_URLS_PER_SCREEN)
+        : [];
+      return { layoutPreset, imageUrls: editorImageSlots(urls) };
+    });
+  }
+
+  const layoutPreset = parseWelcomeLayoutPreset(typeof j.layoutPreset === "string" ? j.layoutPreset : "");
+  const urls = Array.isArray(j.imageUrls) ? j.imageUrls.slice(0, WELCOME_MAX_URLS_PER_SCREEN) : [];
+  if (j.hasCustomRow) return [{ layoutPreset, imageUrls: editorImageSlots(urls) }];
+  if (urls.length > 0) return [{ layoutPreset, imageUrls: [...urls] }];
+  return [emptyEditorScreen(layoutPreset)];
 }
 
 /** Kam vložit fotku z menu — explicitní řádek nebo první prázdný slot. */
@@ -124,17 +169,43 @@ function messageFromWelcomeUploadFailure(t: TFn, res: Response, bodyText: string
   return t("admin.welcome.uploadFailed");
 }
 
+function fallbackShowcaseUrls(): string[] {
+  const u = [...WELCOME_SHOWCASE_IMAGE_URLS];
+  while (u.length < 3 && WELCOME_SHOWCASE_IMAGE_URLS.length > 0) {
+    u.push(WELCOME_SHOWCASE_IMAGE_URLS[u.length % WELCOME_SHOWCASE_IMAGE_URLS.length]!);
+  }
+  return u.slice(0, WELCOME_MAX_URLS_PER_SCREEN);
+}
+
+function resolvePreviewUrlsForScreen(
+  urls: string[],
+  menuItemPhotos: Record<string, MenuItemPhotoRef>,
+): string[] {
+  const uniqueSaved = uniqueWelcomeImageUrls(cleanedUrlsFromEditor(urls));
+  const resolved = uniqueWelcomeImageUrls(
+    uniqueSaved
+      .map((u) => {
+        const itemId = parseWelcomeMenuItemRef(u);
+        return itemId == null ? u : (menuItemPhotos[itemId]?.imageUrl ?? "");
+      })
+      .filter(Boolean),
+  );
+  if (resolved.length > 0) return resolved;
+  // Stejná výchozí sada jako veřejná welcome stránka (doplnění na 3 sloty).
+  return fallbackShowcaseUrls();
+}
+
 const PREVIEW_DESIGN_W = 1280;
 const PREVIEW_DESIGN_H = 800;
 
 function WelcomeLivePreview({
   brandName,
-  showcaseImageUrls,
-  layoutPreset,
+  screens,
+  rotateIntervalSec,
 }: {
   brandName: string;
-  showcaseImageUrls: readonly string[];
-  layoutPreset: WelcomeLayoutPreset;
+  screens: readonly WelcomeScreenConfig[];
+  rotateIntervalSec: number;
 }) {
   const { t } = useAdminLanguage();
   const stageRef = React.useRef<HTMLDivElement | null>(null);
@@ -172,8 +243,8 @@ function WelcomeLivePreview({
           >
             <WelcomePage
               brandName={brandName}
-              showcaseImageUrls={showcaseImageUrls}
-              layoutPreset={layoutPreset}
+              screens={screens}
+              rotateIntervalSec={rotateIntervalSec}
               previewMode
             />
           </div>
@@ -203,9 +274,10 @@ export function WelcomeSettingsClient({
   const [healthCheckedCount, setHealthCheckedCount] = React.useState<number | null>(null);
   const [healthChecking, setHealthChecking] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
-  const [uploadingIdx, setUploadingIdx] = React.useState<number | null>(null);
-  const [layoutPreset, setLayoutPreset] = React.useState<WelcomeLayoutPreset>("mosaic");
-  const [imageUrls, setImageUrls] = React.useState<string[]>(editorImageSlots([]));
+  const [uploadingKey, setUploadingKey] = React.useState<SlotTarget | null>(null);
+  const [screens, setScreens] = React.useState<EditorScreen[]>(() => [emptyEditorScreen()]);
+  const [rotateIntervalSec, setRotateIntervalSec] = React.useState(WELCOME_DEFAULT_ROTATE_INTERVAL_SEC);
+  const [activeScreenIdx, setActiveScreenIdx] = React.useState(0);
   const [pageReady, setPageReady] = React.useState(false);
   const [welcomeLoading, setWelcomeLoading] = React.useState(true);
   const [menuPickerOpen, setMenuPickerOpen] = React.useState(false);
@@ -215,9 +287,9 @@ export function WelcomeSettingsClient({
     Array<{ menuItemId: string; imageUrl: string; name: string; fromPos: boolean }>
   >([]);
   const [menuItemPhotos, setMenuItemPhotos] = React.useState<Record<string, MenuItemPhotoRef>>({});
-  const [pickerTargetIdx, setPickerTargetIdx] = React.useState(0);
+  const [pickerTarget, setPickerTarget] = React.useState<SlotTarget>({ screenIdx: 0, slotIdx: 0 });
   const [fetchedRestaurantName, setFetchedRestaurantName] = React.useState<string | null>(null);
-  const pickerTargetIdxRef = React.useRef(0);
+  const pickerTargetRef = React.useRef<SlotTarget>({ screenIdx: 0, slotIdx: 0 });
 
   /** Po úpravě uživatele nepřepisovat starým načtením z API (race → „vrací se změny“). */
   const dirtyRef = React.useRef(false);
@@ -232,6 +304,11 @@ export function WelcomeSettingsClient({
     (me.session.globalRole === "SUPER_ADMIN" ||
       (rid ? me.memberships.some((m) => m.restaurantId === rid && m.role === "RESTAURANT_ADMIN") : false));
 
+  const safeActiveIdx = Math.min(Math.max(0, activeScreenIdx), Math.max(0, screens.length - 1));
+  const activeScreen = screens[safeActiveIdx] ?? emptyEditorScreen();
+  const activeImageUrls = activeScreen.imageUrls;
+  const activeLayoutPreset = activeScreen.layoutPreset;
+
   const markDirty = React.useCallback(() => {
     dirtyRef.current = true;
     setSaveOk(null);
@@ -240,12 +317,10 @@ export function WelcomeSettingsClient({
   const applyWelcomePayload = React.useCallback((j: WelcomePayload, force = false) => {
     if (j.menuItemPhotos) setMenuItemPhotos((prev) => ({ ...prev, ...j.menuItemPhotos }));
     if (!force && dirtyRef.current) return;
-    if (typeof j.layoutPreset === "string") setLayoutPreset(parseWelcomeLayoutPreset(j.layoutPreset));
-    if (Array.isArray(j.imageUrls)) {
-      if (j.hasCustomRow) setImageUrls(editorImageSlots(j.imageUrls));
-      else if (j.imageUrls.length > 0) setImageUrls([...j.imageUrls]);
-      else setImageUrls(editorImageSlots([]));
-    }
+    const nextScreens = normalizePayloadToEditorScreens(j);
+    setScreens(nextScreens);
+    setRotateIntervalSec(parseWelcomeRotateIntervalSec(j.rotateIntervalSec));
+    setActiveScreenIdx((idx) => Math.min(idx, Math.max(0, nextScreens.length - 1)));
   }, []);
 
   React.useEffect(() => {
@@ -365,41 +440,40 @@ export function WelcomeSettingsClient({
     }
   }, [rid, t]);
 
-  const setUrlAt = (idx: number, val: string) => {
+  const setUrlAt = (slotIdx: number, val: string) => {
     markDirty();
-    setImageUrls((prev) => {
+    const screenIdx = safeActiveIdx;
+    setScreens((prev) => {
       const next = [...prev];
-      while (next.length <= idx) next.push("");
-      next[idx] = val;
+      const cur = next[screenIdx] ?? emptyEditorScreen();
+      const urls = [...cur.imageUrls];
+      while (urls.length <= slotIdx) urls.push("");
+      urls[slotIdx] = val;
+      next[screenIdx] = { ...cur, imageUrls: urls };
       return next;
     });
   };
 
-  const uniqueSavedUrls = React.useMemo(() => uniqueWelcomeImageUrls(cleanedUrlsFromEditor(imageUrls)), [imageUrls]);
-  const previewImageUrls = React.useMemo(() => {
-    const resolved = uniqueWelcomeImageUrls(
-      uniqueSavedUrls
-        .map((u) => {
-          const itemId = parseWelcomeMenuItemRef(u);
-          return itemId == null ? u : (menuItemPhotos[itemId]?.imageUrl ?? "");
-        })
-        .filter(Boolean),
-    );
-    if (resolved.length > 0) return resolved;
-    // Stejná výchozí sada jako veřejná welcome stránka (doplnění na 3 sloty).
-    const u = [...WELCOME_SHOWCASE_IMAGE_URLS];
-    while (u.length < 3 && WELCOME_SHOWCASE_IMAGE_URLS.length > 0) {
-      u.push(WELCOME_SHOWCASE_IMAGE_URLS[u.length % WELCOME_SHOWCASE_IMAGE_URLS.length]!);
-    }
-    return u.slice(0, 6);
-  }, [uniqueSavedUrls, menuItemPhotos]);
-  const duplicateRowMsgs = React.useMemo(() => findDuplicateUrlRows(imageUrls, t), [imageUrls, t]);
-  const layoutNeeds = welcomeLayoutVisibleSlotCount(layoutPreset);
+  const previewScreens = React.useMemo(
+    () =>
+      screens.map((s) => ({
+        layoutPreset: s.layoutPreset,
+        imageUrls: resolvePreviewUrlsForScreen(s.imageUrls, menuItemPhotos),
+      })),
+    [screens, menuItemPhotos],
+  );
+
+  const uniqueSavedUrls = React.useMemo(
+    () => uniqueWelcomeImageUrls(cleanedUrlsFromEditor(activeImageUrls)),
+    [activeImageUrls],
+  );
+  const duplicateRowMsgs = React.useMemo(() => findDuplicateUrlRows(activeImageUrls, t), [activeImageUrls, t]);
+  const layoutNeeds = welcomeLayoutVisibleSlotCount(activeLayoutPreset);
   const layoutInsufficient =
     uniqueSavedUrls.length > 0 && uniqueSavedUrls.length < layoutNeeds && duplicateRowMsgs.length === 0;
   const layoutWarnMsg = layoutInsufficient
     ? t("admin.welcome.layoutInsufficient", {
-        label: t(welcomeLayoutLabelKey(layoutPreset)),
+        label: t(welcomeLayoutLabelKey(activeLayoutPreset)),
         need: layoutNeeds,
         count: uniqueSavedUrls.length,
       })
@@ -407,12 +481,12 @@ export function WelcomeSettingsClient({
 
   const persistWelcome = React.useCallback(
     async (
-      urlsForSave: string[],
-      preset: WelcomeLayoutPreset,
+      screensToSave: WelcomeScreenConfig[],
+      intervalSec: number,
       opts?: { silent?: boolean },
     ): Promise<boolean> => {
       if (!rid || !canEdit) return false;
-      const busy = saving || uploadingIdx != null;
+      const busy = saving || uploadingKey != null;
       if (busy && !opts?.silent) return false;
 
       if (!opts?.silent) {
@@ -425,7 +499,10 @@ export function WelcomeSettingsClient({
           method: "PATCH",
           headers: { "content-type": "application/json" },
           credentials: "same-origin",
-          body: JSON.stringify({ layoutPreset: preset, imageUrls: urlsForSave }),
+          body: JSON.stringify({
+            screens: screensToSave,
+            rotateIntervalSec: parseWelcomeRotateIntervalSec(intervalSec),
+          }),
         });
         const j = (await r.json()) as WelcomePayload;
         if (!r.ok || !j.ok) {
@@ -455,15 +532,18 @@ export function WelcomeSettingsClient({
         if (!opts?.silent) setSaving(false);
       }
     },
-    [rid, canEdit, saving, uploadingIdx, applyWelcomePayload, t],
+    [rid, canEdit, saving, uploadingKey, applyWelcomePayload, t],
   );
 
   const openMenuPicker = React.useCallback(
-    async (idx: number | null) => {
+    async (slotIdx: number | null) => {
       if (!rid || !canEdit) return;
-      const target = resolvePickerTargetIdx(idx, imageUrls);
-      pickerTargetIdxRef.current = target;
-      setPickerTargetIdx(target);
+      const screenIdx = safeActiveIdx;
+      const urls = screens[screenIdx]?.imageUrls ?? editorImageSlots([]);
+      const targetSlot = resolvePickerTargetIdx(slotIdx, urls);
+      const target: SlotTarget = { screenIdx, slotIdx: targetSlot };
+      pickerTargetRef.current = target;
+      setPickerTarget(target);
       setMenuPickerOpen(true);
       setMenuPickerErr(null);
       setMenuPickerLoading(true);
@@ -498,7 +578,7 @@ export function WelcomeSettingsClient({
         setMenuPickerLoading(false);
       }
     },
-    [canEdit, rid, imageUrls, t],
+    [canEdit, rid, screens, safeActiveIdx, t],
   );
 
   const applyPickedMenuImage = React.useCallback(
@@ -507,10 +587,13 @@ export function WelcomeSettingsClient({
       if (!menuItemId || !img.imageUrl.trim()) return;
       const trimmed = welcomeMenuItemRef(menuItemId);
       setMenuItemPhotos((prev) => ({ ...prev, [menuItemId]: { imageUrl: img.imageUrl.trim(), name: img.name } }));
-      const idx = pickerTargetIdxRef.current;
+      const { screenIdx, slotIdx } = pickerTargetRef.current;
 
-      setImageUrls((prev) => {
-        const dupAt = prev.findIndex((u, i) => i !== idx && u.trim() === trimmed);
+      setScreens((prev) => {
+        const next = [...prev];
+        const cur = next[screenIdx] ?? emptyEditorScreen();
+        const urls = [...cur.imageUrls];
+        const dupAt = urls.findIndex((u, i) => i !== slotIdx && u.trim() === trimmed);
         if (dupAt >= 0) {
           setSaveErr(
             t("admin.welcome.pickerDup", {
@@ -520,43 +603,83 @@ export function WelcomeSettingsClient({
           );
           return prev;
         }
-        const next = [...prev];
-        while (next.length <= idx) next.push("");
-        next[idx] = trimmed;
-        const edited = editorImageSlots(next);
+        while (urls.length <= slotIdx) urls.push("");
+        urls[slotIdx] = trimmed;
+        next[screenIdx] = { ...cur, imageUrls: editorImageSlots(urls) };
         setSaveErr(null);
-        void persistWelcome(cleanedUrlsFromEditor(edited), layoutPreset, { silent: true });
-        return edited;
+        void persistWelcome(screensForSave(next), rotateIntervalSec, { silent: true });
+        return next;
       });
 
       markDirty();
       setMenuPickerOpen(false);
     },
-    [layoutPreset, markDirty, persistWelcome, t],
+    [markDirty, persistWelcome, rotateIntervalSec, t],
   );
+
+  const resizeScreens = (rawCount: number) => {
+    markDirty();
+    const n = Math.max(1, Math.min(WELCOME_MAX_SCREENS, Math.round(Number(rawCount)) || 1));
+    setScreens((prev) => {
+      if (n === prev.length) return prev;
+      if (n < prev.length) return prev.slice(0, n);
+      const next = [...prev];
+      while (next.length < n) {
+        const last = next[next.length - 1];
+        next.push(emptyEditorScreen(last?.layoutPreset ?? "mosaic"));
+      }
+      return next;
+    });
+    setActiveScreenIdx((idx) => Math.min(idx, n - 1));
+  };
+
+  const addScreen = () => {
+    if (screens.length >= WELCOME_MAX_SCREENS) return;
+    resizeScreens(screens.length + 1);
+    setActiveScreenIdx(screens.length);
+  };
+
+  const removeScreen = () => {
+    if (screens.length <= 1) return;
+    resizeScreens(screens.length - 1);
+  };
 
   const addSlot = () => {
     markDirty();
-    setImageUrls((prev) => (prev.length >= 6 ? prev : [...prev, ""]));
-  };
-
-  const removeSlot = (idx: number) => {
-    markDirty();
-    setImageUrls((prev) => {
-      const next = prev.filter((_, i) => i !== idx);
-      return editorImageSlots(next);
+    const screenIdx = safeActiveIdx;
+    setScreens((prev) => {
+      const next = [...prev];
+      const cur = next[screenIdx] ?? emptyEditorScreen();
+      if (cur.imageUrls.length >= WELCOME_MAX_URLS_PER_SCREEN) return prev;
+      next[screenIdx] = { ...cur, imageUrls: [...cur.imageUrls, ""] };
+      return next;
     });
   };
 
-  const onUpload = async (idx: number, file: File | null) => {
+  const removeSlot = (slotIdx: number) => {
+    markDirty();
+    const screenIdx = safeActiveIdx;
+    setScreens((prev) => {
+      const next = [...prev];
+      const cur = next[screenIdx] ?? emptyEditorScreen();
+      next[screenIdx] = {
+        ...cur,
+        imageUrls: editorImageSlots(cur.imageUrls.filter((_, i) => i !== slotIdx)),
+      };
+      return next;
+    });
+  };
+
+  const onUpload = async (slotIdx: number, file: File | null) => {
     if (!file || !rid || !canEdit) return;
     if (isWelcomeUploadTooLarge(file.size)) {
       setSaveErr(fileTooLargeMessage(t, file.size));
       return;
     }
+    const screenIdx = safeActiveIdx;
     setSaveErr(null);
     setSaveOk(null);
-    setUploadingIdx(idx);
+    setUploadingKey({ screenIdx, slotIdx });
     const fd = new FormData();
     fd.set("file", file);
     try {
@@ -579,12 +702,22 @@ export function WelcomeSettingsClient({
         setSaveErr(j.error ?? messageFromWelcomeUploadFailure(t, r, raw, file.size));
         return;
       }
-      const next = [...imageUrls];
-      while (next.length <= idx) next.push("");
-      next[idx] = j.imageUrl;
-      setImageUrls(editorImageSlots(next));
+      const imageUrl = j.imageUrl;
+      let nextScreens: EditorScreen[] | null = null;
+      setScreens((prev) => {
+        nextScreens = prev.map((s, i) => {
+          if (i !== screenIdx) return s;
+          const urls = [...s.imageUrls];
+          while (urls.length <= slotIdx) urls.push("");
+          urls[slotIdx] = imageUrl;
+          return { ...s, imageUrls: editorImageSlots(urls) };
+        });
+        return nextScreens;
+      });
       markDirty();
-      await persistWelcome(cleanedUrlsFromEditor(next), layoutPreset, { silent: true });
+      if (nextScreens) {
+        await persistWelcome(screensForSave(nextScreens), rotateIntervalSec, { silent: true });
+      }
     } catch {
       setSaveErr(
         isWelcomeUploadTooLarge(file.size)
@@ -592,17 +725,28 @@ export function WelcomeSettingsClient({
           : t("admin.welcome.uploadNetworkErr"),
       );
     } finally {
-      setUploadingIdx(null);
+      setUploadingKey(null);
     }
   };
 
   const onSave = async () => {
-    await persistWelcome(cleanedUrlsFromEditor(imageUrls), layoutPreset);
+    await persistWelcome(screensForSave(screens), rotateIntervalSec);
   };
 
   const onLayoutChange = (preset: WelcomeLayoutPreset) => {
     markDirty();
-    setLayoutPreset(preset);
+    const screenIdx = safeActiveIdx;
+    setScreens((prev) => {
+      const next = [...prev];
+      const cur = next[screenIdx] ?? emptyEditorScreen();
+      next[screenIdx] = { ...cur, layoutPreset: preset };
+      return next;
+    });
+  };
+
+  const onIntervalChange = (raw: string) => {
+    markDirty();
+    setRotateIntervalSec(parseWelcomeRotateIntervalSec(raw));
   };
 
   if (!pageReady) {
@@ -613,8 +757,9 @@ export function WelcomeSettingsClient({
     );
   }
 
-  const formBusy = saving || uploadingIdx != null;
+  const formBusy = saving || uploadingKey != null;
   const Root = embedded ? "div" : "main";
+  const layoutRadioName = `wl-${safeActiveIdx}`;
 
   return (
     <Root className={embedded ? undefined : "adminPage"}>
@@ -703,12 +848,90 @@ export function WelcomeSettingsClient({
       <div className="welcomeAdminEditorLayout" style={{ opacity: welcomeLoading ? 0.65 : 1 }}>
         <section style={{ display: "grid", gap: 20, minWidth: 0 }}>
           <div>
+            <span style={{ display: "block", fontWeight: 700, marginBottom: 8 }}>{t("admin.welcome.screensTitle")}</span>
+            <label style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+              <span className="textMuted2" style={{ fontSize: 13 }}>
+                {t("admin.welcome.screenCount")}
+              </span>
+              <input
+                className="chip"
+                type="number"
+                min={1}
+                max={WELCOME_MAX_SCREENS}
+                step={1}
+                value={screens.length}
+                disabled={!canEdit || formBusy}
+                onChange={(e) => resizeScreens(Number(e.target.value))}
+                style={{ width: 72, padding: "8px 10px", boxSizing: "border-box" }}
+              />
+              <button
+                type="button"
+                className="chip"
+                disabled={!canEdit || formBusy || screens.length >= WELCOME_MAX_SCREENS}
+                onClick={addScreen}
+              >
+                {t("admin.welcome.addScreen")}
+              </button>
+              <button
+                type="button"
+                className="chip"
+                disabled={!canEdit || formBusy || screens.length <= 1}
+                onClick={removeScreen}
+              >
+                {t("admin.welcome.removeScreen")}
+              </button>
+            </label>
+            <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
+              {screens.map((_, idx) => (
+                <button
+                  key={`screen-tab-${idx}`}
+                  type="button"
+                  className="chip"
+                  aria-pressed={idx === safeActiveIdx}
+                  disabled={formBusy}
+                  onClick={() => setActiveScreenIdx(idx)}
+                  style={
+                    idx === safeActiveIdx
+                      ? { borderColor: "rgba(255,255,255,0.35)", background: "rgba(255,255,255,0.1)" }
+                      : undefined
+                  }
+                >
+                  {t("admin.welcome.screenTab", { n: idx + 1 })}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <span style={{ display: "block", fontWeight: 700, marginBottom: 8 }}>{t("admin.welcome.intervalTitle")}</span>
+            <p className="textMuted2" style={{ margin: "0 0 8px", fontSize: 13, lineHeight: 1.45, maxWidth: 520 }}>
+              {t("admin.welcome.intervalHint")}
+            </p>
+            <label style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+              <input
+                className="chip"
+                type="number"
+                min={5}
+                max={120}
+                step={1}
+                value={rotateIntervalSec}
+                disabled={!canEdit || formBusy}
+                onChange={(e) => onIntervalChange(e.target.value)}
+                style={{ width: 88, padding: "8px 10px", boxSizing: "border-box" }}
+              />
+              <span className="textMuted2" style={{ fontSize: 13 }}>
+                {t("admin.welcome.intervalUnit")}
+              </span>
+            </label>
+          </div>
+
+          <div>
             <span style={{ display: "block", fontWeight: 700, marginBottom: 8 }}>{t("admin.welcome.layoutTitle")}</span>
             <label style={{ display: "flex", gap: 10, alignItems: "center", cursor: canEdit ? "pointer" : "not-allowed" }}>
               <input
                 type="radio"
-                name="wl"
-                checked={layoutPreset === "mosaic"}
+                name={layoutRadioName}
+                checked={activeLayoutPreset === "mosaic"}
                 disabled={!canEdit || formBusy}
                 onChange={() => onLayoutChange("mosaic")}
               />
@@ -719,8 +942,8 @@ export function WelcomeSettingsClient({
             >
               <input
                 type="radio"
-                name="wl"
-                checked={layoutPreset === "split_half"}
+                name={layoutRadioName}
+                checked={activeLayoutPreset === "split_half"}
                 disabled={!canEdit || formBusy}
                 onChange={() => onLayoutChange("split_half")}
               />
@@ -731,8 +954,8 @@ export function WelcomeSettingsClient({
             >
               <input
                 type="radio"
-                name="wl"
-                checked={layoutPreset === "grid_four"}
+                name={layoutRadioName}
+                checked={activeLayoutPreset === "grid_four"}
                 disabled={!canEdit || formBusy}
                 onChange={() => onLayoutChange("grid_four")}
               />
@@ -743,8 +966,8 @@ export function WelcomeSettingsClient({
             >
               <input
                 type="radio"
-                name="wl"
-                checked={layoutPreset === "fade"}
+                name={layoutRadioName}
+                checked={activeLayoutPreset === "fade"}
                 disabled={!canEdit || formBusy}
                 onChange={() => onLayoutChange("fade")}
               />
@@ -753,73 +976,80 @@ export function WelcomeSettingsClient({
           </div>
 
           <div>
-            <span style={{ display: "block", fontWeight: 700, marginBottom: 8 }}>{t("admin.welcome.imagesTitle")}</span>
-            {imageUrls.every((u) => !String(u ?? "").trim()) ? (
+            <span style={{ display: "block", fontWeight: 700, marginBottom: 8 }}>{t("admin.welcome.screenImagesTitle")}</span>
+            {activeImageUrls.every((u) => !String(u ?? "").trim()) ? (
               <p className="textMuted2" style={{ margin: "0 0 10px", fontSize: 13, lineHeight: 1.45 }}>
                 {t("admin.welcome.imagesEmpty")}
               </p>
             ) : null}
             <div style={{ display: "grid", gap: 10 }}>
-              {imageUrls.map((url, idx) => {
+              {activeImageUrls.map((url, idx) => {
                 const linkedItemId = parseWelcomeMenuItemRef(url);
+                const isUploading =
+                  uploadingKey?.screenIdx === safeActiveIdx && uploadingKey?.slotIdx === idx;
                 return (
-                <div
-                  key={`slot-${idx}`}
-                  style={{
-                    display: "flex",
-                    flexWrap: "wrap",
-                    gap: 8,
-                    alignItems: "center",
-                    padding: "10px 12px",
-                    borderRadius: 12,
-                    border: "1px solid rgba(255,255,255,0.12)",
-                    background: "rgba(255,255,255,0.03)",
-                  }}
-                >
-                  {linkedItemId != null ? (
-                    <div style={{ flex: "1 1 200px", minWidth: 0, fontSize: 14, lineHeight: 1.4 }}>
-                      <strong>{menuItemPhotos[linkedItemId]?.name || linkedItemId}</strong>
-                      <div className="textMuted2" style={{ fontSize: 12 }}>
-                        {menuItemPhotos[linkedItemId]
-                          ? t("admin.welcome.menuItemLinked")
-                          : t("admin.welcome.menuItemNoPhoto")}
+                  <div
+                    key={`slot-${safeActiveIdx}-${idx}`}
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 8,
+                      alignItems: "center",
+                      padding: "10px 12px",
+                      borderRadius: 12,
+                      border: "1px solid rgba(255,255,255,0.12)",
+                      background: "rgba(255,255,255,0.03)",
+                    }}
+                  >
+                    {linkedItemId != null ? (
+                      <div style={{ flex: "1 1 200px", minWidth: 0, fontSize: 14, lineHeight: 1.4 }}>
+                        <strong>{menuItemPhotos[linkedItemId]?.name || linkedItemId}</strong>
+                        <div className="textMuted2" style={{ fontSize: 12 }}>
+                          {menuItemPhotos[linkedItemId]
+                            ? t("admin.welcome.menuItemLinked")
+                            : t("admin.welcome.menuItemNoPhoto")}
+                        </div>
                       </div>
-                    </div>
-                  ) : (
-                    <input
+                    ) : (
+                      <input
+                        className="chip"
+                        style={{ padding: "8px 10px", flex: "1 1 200px", minWidth: 0, boxSizing: "border-box" }}
+                        value={url}
+                        disabled={!canEdit || formBusy}
+                        placeholder={t("admin.welcome.urlPlaceholder")}
+                        onChange={(e) => setUrlAt(idx, e.target.value)}
+                      />
+                    )}
+                    <FilePickButton
                       className="chip"
-                      style={{ padding: "8px 10px", flex: "1 1 200px", minWidth: 0, boxSizing: "border-box" }}
-                      value={url}
-                      disabled={!canEdit || formBusy}
-                      placeholder={t("admin.welcome.urlPlaceholder")}
-                      onChange={(e) => setUrlAt(idx, e.target.value)}
-                    />
-                  )}
-                  <FilePickButton
-                    className="chip"
-                    accept="image/jpeg,image/png,image/webp"
-                    disabled={!canEdit || !rid || formBusy}
-                    onFile={(f) => void onUpload(idx, f)}
-                  >
-                    {uploadingIdx === idx ? t("admin.welcome.uploading") : t("admin.welcome.upload")}
-                  </FilePickButton>
-                  <button
-                    type="button"
-                    className="chip"
-                    disabled={!canEdit || !rid || formBusy}
-                    onClick={() => void openMenuPicker(idx)}
-                  >
-                    {t("admin.welcome.pickFromMenu")}
-                  </button>
-                  <button type="button" className="chip" disabled={!canEdit || formBusy} onClick={() => removeSlot(idx)}>
-                    {t("admin.welcome.removeRow")}
-                  </button>
-                </div>
+                      accept="image/jpeg,image/png,image/webp"
+                      disabled={!canEdit || !rid || formBusy}
+                      onFile={(f) => void onUpload(idx, f)}
+                    >
+                      {isUploading ? t("admin.welcome.uploading") : t("admin.welcome.upload")}
+                    </FilePickButton>
+                    <button
+                      type="button"
+                      className="chip"
+                      disabled={!canEdit || !rid || formBusy}
+                      onClick={() => void openMenuPicker(idx)}
+                    >
+                      {t("admin.welcome.pickFromMenu")}
+                    </button>
+                    <button type="button" className="chip" disabled={!canEdit || formBusy} onClick={() => removeSlot(idx)}>
+                      {t("admin.welcome.removeRow")}
+                    </button>
+                  </div>
                 );
               })}
             </div>
             <div style={{ marginTop: 10, display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <button type="button" className="chip" disabled={!canEdit || imageUrls.length >= 6 || formBusy} onClick={addSlot}>
+              <button
+                type="button"
+                className="chip"
+                disabled={!canEdit || activeImageUrls.length >= WELCOME_MAX_URLS_PER_SCREEN || formBusy}
+                onClick={addSlot}
+              >
                 {t("admin.welcome.addRow")}
               </button>
               <button
@@ -852,7 +1082,11 @@ export function WelcomeSettingsClient({
           </div>
         </section>
 
-        <WelcomeLivePreview brandName={brandName} showcaseImageUrls={previewImageUrls} layoutPreset={layoutPreset} />
+        <WelcomeLivePreview
+          brandName={brandName}
+          screens={previewScreens}
+          rotateIntervalSec={rotateIntervalSec}
+        />
       </div>
 
       {menuPickerOpen ? (
@@ -888,7 +1122,7 @@ export function WelcomeSettingsClient({
               <div>
                 <div style={{ fontWeight: 800, fontSize: 16 }}>{t("admin.welcome.pickerTitle")}</div>
                 <div className="textMuted2" style={{ marginTop: 4, fontSize: 13 }}>
-                  {t("admin.welcome.pickerHint", { n: pickerTargetIdx + 1 })}
+                  {t("admin.welcome.pickerHint", { n: pickerTarget.slotIdx + 1 })}
                 </div>
               </div>
               <button type="button" className="chip" onClick={() => setMenuPickerOpen(false)}>

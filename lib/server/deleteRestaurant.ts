@@ -44,7 +44,7 @@ export async function deleteRestaurantBySuperAdmin(restaurantId: string): Promis
   const [welcome, menuImages] = await Promise.all([
     prisma.restaurantWelcome.findUnique({
       where: { restaurantId: rid },
-      select: { imageUrlsJson: true },
+      select: { imageUrlsJson: true, screensJson: true },
     }),
     prisma.menuImage.findMany({
       where: { restaurantId: rid },
@@ -52,7 +52,26 @@ export async function deleteRestaurantBySuperAdmin(restaurantId: string): Promis
     }),
   ]);
 
-  const welcomeUrls = parseWelcomeImageUrls(welcome?.imageUrlsJson);
+  const welcomeUrls = (() => {
+    const fromLegacy = parseWelcomeImageUrls(welcome?.imageUrlsJson);
+    const fromScreens: string[] = [];
+    try {
+      const parsed = JSON.parse(String(welcome?.screensJson ?? "[]")) as unknown;
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (!item || typeof item !== "object") continue;
+          const urls = (item as { imageUrls?: unknown }).imageUrls;
+          if (!Array.isArray(urls)) continue;
+          for (const u of urls) {
+            if (typeof u === "string" && u.trim()) fromScreens.push(u.trim());
+          }
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return [...new Set([...fromLegacy, ...fromScreens])];
+  })();
   const menuUrls = menuImages.map((m) => m.imageUrl.trim()).filter(Boolean);
 
   await prisma.restaurant.delete({ where: { id: rid } });

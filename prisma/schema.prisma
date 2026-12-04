@@ -398,6 +398,10 @@ model RestaurantWelcome {
   restaurantId String @id
   layoutPreset String @default("mosaic")
   imageUrlsJson String @default("[]")
+  /** JSON pole obrazovek: [{ layoutPreset, imageUrls }]. Prázdné = legacy layoutPreset + imageUrlsJson. */
+  screensJson String @default("[]")
+  /** Globální interval střídání úvodních obrazovek (sekundy). */
+  rotateIntervalSec Int @default(15)
   updatedAtIso  String
   updatedByUserId String?
 

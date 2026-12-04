@@ -39,7 +39,25 @@ export type RestaurantsOverviewPayload = {
   restaurants: RestaurantOverviewItem[];
 };
 
-function parseWelcomeHasCustom(imageUrlsJson: string | null | undefined): boolean {
+function parseWelcomeHasCustom(
+  imageUrlsJson: string | null | undefined,
+  screensJson?: string | null,
+): boolean {
+  if (screensJson?.trim()) {
+    try {
+      const parsed = JSON.parse(screensJson) as unknown;
+      if (Array.isArray(parsed)) {
+        const hasScreenPhotos = parsed.some((item) => {
+          if (!item || typeof item !== "object") return false;
+          const urls = (item as { imageUrls?: unknown }).imageUrls;
+          return Array.isArray(urls) && urls.some((x) => typeof x === "string" && x.trim().length > 0);
+        });
+        if (hasScreenPhotos) return true;
+      }
+    } catch {
+      /* fall through to legacy */
+    }
+  }
   if (!imageUrlsJson?.trim()) return false;
   try {
     const parsed = JSON.parse(imageUrlsJson) as unknown;
@@ -80,7 +98,7 @@ export async function buildRestaurantsOverview(): Promise<RestaurantsOverviewPay
     }),
     prisma.restaurantWelcome.findMany({
       where: { restaurantId: { in: ids } },
-      select: { restaurantId: true, imageUrlsJson: true },
+      select: { restaurantId: true, imageUrlsJson: true, screensJson: true },
     }),
     prisma.membership.groupBy({
       by: ["restaurantId"],
@@ -96,7 +114,7 @@ export async function buildRestaurantsOverview(): Promise<RestaurantsOverviewPay
   const devicesByRid = new Map(deviceCounts.map((g) => [g.restaurantId, g._count.deviceId]));
   const imagesByRid = new Map(menuImageCounts.map((g) => [g.restaurantId, g._count.menuItemId]));
   const welcomeByRid = new Map(
-    welcomeRows.map((w) => [w.restaurantId, parseWelcomeHasCustom(w.imageUrlsJson)]),
+    welcomeRows.map((w) => [w.restaurantId, parseWelcomeHasCustom(w.imageUrlsJson, w.screensJson)]),
   );
   const managersByRid = new Map(managerCounts.map((g) => [g.restaurantId, g._count.userId]));
   const storyousByRid = new Set(
