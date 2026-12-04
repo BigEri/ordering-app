@@ -67,7 +67,12 @@ export async function GET(req: Request, ctx: { params: Promise<{ id: string }> }
     if (!exists?.id) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
 
     const data = await getRestaurantWelcomeForAdmin(rid);
-    const urls = (data.imageUrls ?? []).filter((u) => typeof u === "string" && u.trim().toLowerCase().startsWith("https://"));
+    const allUrls = [
+      ...(data.imageUrls ?? []),
+      ...(data.screens ?? []).flatMap((s) => s.imageUrls ?? []),
+    ];
+    const urls = [...new Set(allUrls)]
+      .filter((u) => typeof u === "string" && u.trim().toLowerCase().startsWith("https://"));
 
     const checks = await Promise.all(
       urls.map(async (url) => {

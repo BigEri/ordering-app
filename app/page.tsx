@@ -18,6 +18,8 @@ export default async function HomePage() {
       brandName={brandName}
       showcaseImageUrls={showcase.imageUrls}
       layoutPreset={showcase.layoutPreset}
+      screens={showcase.screens}
+      rotateIntervalSec={showcase.rotateIntervalSec}
     />
   );
 }
