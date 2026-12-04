@@ -1,5 +1,6 @@
 import { tryDeleteStoredMenuImage } from "./menuImageStorage";
 import { prisma } from "./prisma";
+import { isPrismaMissingColumnError } from "./prismaKnownError";
 import { tryDeleteStoredWelcomeImage } from "./welcomeImageStorage";
 import { invalidateWelcomeShowcaseCache } from "./welcomeShowcaseCached";
 
@@ -42,10 +43,18 @@ export async function deleteRestaurantBySuperAdmin(restaurantId: string): Promis
   if (!row) return { ok: false, error: "Not found", status: 404 };
 
   const [welcome, menuImages] = await Promise.all([
-    prisma.restaurantWelcome.findUnique({
-      where: { restaurantId: rid },
-      select: { imageUrlsJson: true, screensJson: true },
-    }),
+    prisma.restaurantWelcome
+      .findUnique({
+        where: { restaurantId: rid },
+        select: { imageUrlsJson: true, screensJson: true },
+      })
+      .catch((e) => {
+        if (!isPrismaMissingColumnError(e)) throw e;
+        return prisma.restaurantWelcome.findUnique({
+          where: { restaurantId: rid },
+          select: { imageUrlsJson: true },
+        });
+      }),
     prisma.menuImage.findMany({
       where: { restaurantId: rid },
       select: { imageUrl: true },
@@ -55,8 +64,9 @@ export async function deleteRestaurantBySuperAdmin(restaurantId: string): Promis
   const welcomeUrls = (() => {
     const fromLegacy = parseWelcomeImageUrls(welcome?.imageUrlsJson);
     const fromScreens: string[] = [];
+    const screensJson = welcome && "screensJson" in welcome ? (welcome as { screensJson?: string }).screensJson : undefined;
     try {
-      const parsed = JSON.parse(String(welcome?.screensJson ?? "[]")) as unknown;
+      const parsed = JSON.parse(String(screensJson ?? "[]")) as unknown;
       if (Array.isArray(parsed)) {
         for (const item of parsed) {
           if (!item || typeof item !== "object") continue;

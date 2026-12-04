@@ -1,6 +1,7 @@
 import { getDotykackaIntegrationStatus, STORYOUS_CONNECT_HINT } from "./integrationsStatus";
 import { parseRestaurantPos, type RestaurantPos } from "../pos/restaurantPos";
 import { prisma } from "./prisma";
+import { isPrismaMissingColumnError } from "./prismaKnownError";
 
 export type RestaurantOnboardingFlags = {
   dotykacka: boolean;
@@ -96,10 +97,18 @@ export async function buildRestaurantsOverview(): Promise<RestaurantsOverviewPay
       where: { restaurantId: { in: ids } },
       _count: { menuItemId: true },
     }),
-    prisma.restaurantWelcome.findMany({
-      where: { restaurantId: { in: ids } },
-      select: { restaurantId: true, imageUrlsJson: true, screensJson: true },
-    }),
+    prisma.restaurantWelcome
+      .findMany({
+        where: { restaurantId: { in: ids } },
+        select: { restaurantId: true, imageUrlsJson: true, screensJson: true },
+      })
+      .catch((e) => {
+        if (!isPrismaMissingColumnError(e)) throw e;
+        return prisma.restaurantWelcome.findMany({
+          where: { restaurantId: { in: ids } },
+          select: { restaurantId: true, imageUrlsJson: true },
+        });
+      }),
     prisma.membership.groupBy({
       by: ["restaurantId"],
       where: { restaurantId: { in: ids }, role: "RESTAURANT_ADMIN" },
@@ -114,7 +123,10 @@ export async function buildRestaurantsOverview(): Promise<RestaurantsOverviewPay
   const devicesByRid = new Map(deviceCounts.map((g) => [g.restaurantId, g._count.deviceId]));
   const imagesByRid = new Map(menuImageCounts.map((g) => [g.restaurantId, g._count.menuItemId]));
   const welcomeByRid = new Map(
-    welcomeRows.map((w) => [w.restaurantId, parseWelcomeHasCustom(w.imageUrlsJson, w.screensJson)]),
+    welcomeRows.map((w) => [
+      w.restaurantId,
+      parseWelcomeHasCustom(w.imageUrlsJson, "screensJson" in w ? (w as { screensJson?: string }).screensJson : undefined),
+    ]),
   );
   const managersByRid = new Map(managerCounts.map((g) => [g.restaurantId, g._count.userId]));
   const storyousByRid = new Set(

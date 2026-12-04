@@ -16,8 +16,45 @@ import { isAllowedWelcomeImageUrl, tryDeleteStoredWelcomeImage } from "./welcome
 import { resolveWelcomeMenuItemPhotos, type WelcomeMenuItemPhoto } from "./welcomeMenuItemPhotos";
 import { nowIso } from "./db";
 import { prisma } from "./prisma";
+import { isPrismaMissingColumnError } from "./prismaKnownError";
 
 export type { WelcomeLayoutPreset, WelcomeScreenConfig };
+
+/** Vyhozeno při zápisu multi-screen, dokud migrace nepřidá screensJson / rotateIntervalSec. */
+export class WelcomeScreensSchemaMissingError extends Error {
+  constructor() {
+    super(
+      "Na databázi chybí sloupce úvodních obrazovek (screensJson / rotateIntervalSec). Spusťte: npx prisma migrate deploy.",
+    );
+    this.name = "WelcomeScreensSchemaMissingError";
+  }
+}
+
+type WelcomeRowFull = {
+  layoutPreset: string;
+  imageUrlsJson: string;
+  screensJson: string | null;
+  rotateIntervalSec: number | null;
+};
+
+async function findWelcomeRow(restaurantId: string): Promise<WelcomeRowFull | null> {
+  try {
+    const row = await prisma.restaurantWelcome.findUnique({
+      where: { restaurantId },
+      select: { layoutPreset: true, imageUrlsJson: true, screensJson: true, rotateIntervalSec: true },
+    });
+    return row;
+  } catch (e) {
+    if (!isPrismaMissingColumnError(e)) throw e;
+    // Migrace ještě neproběhla — čti jen legacy sloupce.
+    const row = await prisma.restaurantWelcome.findUnique({
+      where: { restaurantId },
+      select: { layoutPreset: true, imageUrlsJson: true },
+    });
+    if (!row) return null;
+    return { ...row, screensJson: "[]", rotateIntervalSec: WELCOME_DEFAULT_ROTATE_INTERVAL_SEC };
+  }
+}
 
 function defaultUrls(): string[] {
   const u = [...WELCOME_SHOWCASE_IMAGE_URLS];
@@ -89,10 +126,7 @@ export async function getWelcomeShowcaseForPublicAsync(
     };
   }
 
-  const row = await prisma.restaurantWelcome.findUnique({
-    where: { restaurantId: rid },
-    select: { layoutPreset: true, imageUrlsJson: true, screensJson: true, rotateIntervalSec: true },
-  });
+  const row = await findWelcomeRow(rid);
   if (!row) {
     const screens = defaultScreens();
     return {
@@ -132,10 +166,7 @@ export async function getRestaurantWelcomeRow(restaurantId: string): Promise<{
 } | null> {
   const rid = restaurantId.trim();
   if (!rid) return null;
-  const row = await prisma.restaurantWelcome.findUnique({
-    where: { restaurantId: rid },
-    select: { layoutPreset: true, imageUrlsJson: true, screensJson: true, rotateIntervalSec: true },
-  });
+  const row = await findWelcomeRow(rid);
   if (!row) return null;
 
   const screens = resolveWelcomeScreens({
@@ -241,26 +272,32 @@ export async function upsertRestaurantWelcome(opts: {
   const urlsJson = JSON.stringify(first.imageUrls);
   const screensJson = welcomeScreensToJson(cleanedScreens);
   const ts = nowIso();
-  await prisma.restaurantWelcome.upsert({
-    where: { restaurantId: rid },
-    update: {
-      layoutPreset: first.layoutPreset,
-      imageUrlsJson: urlsJson,
-      screensJson,
-      rotateIntervalSec,
-      updatedAtIso: ts,
-      updatedByUserId: opts.updatedByUserId,
-    },
-    create: {
-      restaurantId: rid,
-      layoutPreset: first.layoutPreset,
-      imageUrlsJson: urlsJson,
-      screensJson,
-      rotateIntervalSec,
-      updatedAtIso: ts,
-      updatedByUserId: opts.updatedByUserId,
-    },
-  });
+  try {
+    await prisma.restaurantWelcome.upsert({
+      where: { restaurantId: rid },
+      update: {
+        layoutPreset: first.layoutPreset,
+        imageUrlsJson: urlsJson,
+        screensJson,
+        rotateIntervalSec,
+        updatedAtIso: ts,
+        updatedByUserId: opts.updatedByUserId,
+      },
+      create: {
+        restaurantId: rid,
+        layoutPreset: first.layoutPreset,
+        imageUrlsJson: urlsJson,
+        screensJson,
+        rotateIntervalSec,
+        updatedAtIso: ts,
+        updatedByUserId: opts.updatedByUserId,
+      },
+    });
+  } catch (e) {
+    if (!isPrismaMissingColumnError(e)) throw e;
+    // Prisma by i při legacy upsertu vložilo defaulty nových sloupců → znovu P2022.
+    throw new WelcomeScreensSchemaMissingError();
+  }
   for (const url of removed) {
     await tryDeleteStoredWelcomeImage(url);
   }
