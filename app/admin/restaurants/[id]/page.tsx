@@ -3,6 +3,7 @@
 import { useParams, useSearchParams } from "next/navigation";
 
 import { DevicesAdminClient } from "../../../../components/admin/DevicesAdminClient";
+import { LiveOrdersBoardClient } from "../../../../components/admin/LiveOrdersBoardClient";
 import { StoryousSettingsClient } from "../../../../components/admin/StoryousSettingsClient";
 import { UsersAdminClient } from "../../../../components/admin/UsersAdminClient";
 import { XpaySettingsClient } from "../../../../components/admin/XpaySettingsClient";
@@ -37,7 +38,7 @@ type RestaurantLocalesResponse =
   | { ok: true; hasConfig: boolean; locales: { code: string; label: string; enabled: boolean }[] }
   | { ok: false; error: string };
 
-const TABS = ["overview", "menu", "users", "devices", "welcome", "dotykacka", "xpay", "storyous"] as const;
+const TABS = ["overview", "menu", "users", "devices", "liveOrders", "welcome", "dotykacka", "xpay", "storyous"] as const;
 type TabId = (typeof TABS)[number];
 
 function tabFromSearch(raw: string | null): TabId {
@@ -1140,6 +1141,16 @@ function RestaurantDetailInner() {
             restaurantName={detail && detail.ok ? detail.restaurant.name : null}
             embedded
             pairHref={`/admin/restaurants/${encodeURIComponent(id)}/devices/pair`}
+          />
+        </section>
+      ) : null}
+
+      {tab === "liveOrders" && id ? (
+        <section style={{ marginTop: 16 }}>
+          <LiveOrdersBoardClient
+            restaurantId={id}
+            restaurantName={detail && detail.ok ? detail.restaurant.name : null}
+            embedded
           />
         </section>
       ) : null}

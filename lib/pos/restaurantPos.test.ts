@@ -22,12 +22,14 @@ describe("workspaceNavForRestaurant", () => {
     const ids = workspaceNavForRestaurant(true, "dotykacka").map((x) => x.id);
     expect(ids).toContain("dotykacka");
     expect(ids).toContain("xpay");
+    expect(ids).toContain("liveOrders");
     expect(ids).not.toContain("storyous");
   });
 
   it("shows Storyous, hides Dotykačka and XPay", () => {
     const ids = workspaceNavForRestaurant(true, "storyous").map((x) => x.id);
     expect(ids).toContain("storyous");
+    expect(ids).toContain("liveOrders");
     expect(ids).not.toContain("dotykacka");
     expect(ids).not.toContain("xpay");
   });
@@ -38,5 +40,6 @@ describe("workspaceNavForRestaurant", () => {
     expect(ids).not.toContain("xpay");
     expect(ids).not.toContain("storyous");
     expect(ids).toContain("menu");
+    expect(ids).toContain("liveOrders");
   });
 });

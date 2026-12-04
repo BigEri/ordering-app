@@ -5,6 +5,7 @@ export type RestaurantWorkspaceSection =
   | "menu"
   | "users"
   | "devices"
+  | "liveOrders"
   | "welcome"
   | "dotykacka"
   | "storyous"
@@ -15,6 +16,7 @@ export const RESTAURANT_WORKSPACE_NAV: { id: RestaurantWorkspaceSection; labelKe
   { id: "menu", labelKey: "admin.nav.menu" },
   { id: "users", labelKey: "admin.nav.users" },
   { id: "devices", labelKey: "admin.nav.devices" },
+  { id: "liveOrders", labelKey: "admin.nav.liveOrders" },
   { id: "welcome", labelKey: "admin.nav.welcome" },
   { id: "dotykacka", labelKey: "admin.nav.dotykacka" },
   { id: "xpay", labelKey: "admin.nav.xpay" },
@@ -60,6 +62,7 @@ export function resolveRestaurantWorkspaceSection(
   if (pathname.includes("/menu")) return "menu";
   if (searchTab === "users") return "users";
   if (searchTab === "devices") return "devices";
+  if (searchTab === "liveOrders") return "liveOrders";
   if (searchTab === "welcome") return "welcome";
   if (searchTab === "dotykacka") return "dotykacka";
   if (searchTab === "xpay") return "xpay";
