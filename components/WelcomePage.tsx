@@ -118,7 +118,7 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   screens,
   rotateIntervalSec,
   previewMode = false,
-  previewScreenIdx = 0,
+  previewStatic = false,
 }: {
   onSelectLanguage: (code: string) => void;
   navigatingLang: string | null;
@@ -131,18 +131,14 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   screens: readonly WelcomeScreenConfig[];
   rotateIntervalSec: number;
   previewMode?: boolean;
-  /** Admin: index obrazovky právě editované ve formuláři. */
-  previewScreenIdx?: number;
+  /** Admin: žádná rotace — jen zvolený layout + vyplněné sloty v pořadí formuláře. */
+  previewStatic?: boolean;
 }) {
   const langCount = availableLocales.length;
   const langCols = Math.max(1, Math.min(3, langCount));
   const langMaxRem = langCols === 1 ? 20 : langCols === 2 ? 32 : 44;
 
   const screensSeed = screens.map((s) => `${s.layoutPreset}:${s.imageUrls.join(",")}`).join("|");
-  const clampPreviewIdx = React.useCallback(
-    (idx: number, len: number) => Math.min(Math.max(0, idx), Math.max(0, len - 1)),
-    [],
-  );
   // DŮLEŽITÉ: tento Client Component se SSR renderuje.
   // Random shuffle v initial state by způsobil hydration mismatch (server a klient vygenerují jiné pořadí).
   // Proto je initial pořadí deterministické a shuffle děláme až po mountu v effectu.
@@ -151,9 +147,7 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   );
   const [failedUrls, setFailedUrls] = React.useState<Set<string>>(() => new Set());
   const [reduceMotion, setReduceMotion] = React.useState(false);
-  const [screenIdx, setScreenIdx] = React.useState(() =>
-    previewMode ? clampPreviewIdx(previewScreenIdx, Math.max(1, screens.length)) : 0,
-  );
+  const [screenIdx, setScreenIdx] = React.useState(0);
   const [imageIdx, setImageIdx] = React.useState(0);
 
   React.useEffect(() => {
@@ -161,22 +155,17 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
     setOrderedScreens(
       screens.map((s) => ({
         layoutPreset: s.layoutPreset,
-        // Admin náhled: pořadí slotů = formulář. Kiosk: u jedné obrazovky shuffle jako dřív.
+        // Admin náhled / více obrazovek: pořadí slotů = konfigurace. Kiosk 1 obrazovka: shuffle.
         imageUrls:
-          previewMode || multi ? [...s.imageUrls] : shuffleUrls(baseGalleryFromProps(s.imageUrls)),
+          previewStatic || previewMode || multi
+            ? [...s.imageUrls]
+            : shuffleUrls(baseGalleryFromProps(s.imageUrls)),
       })),
     );
     setFailedUrls(new Set());
-    setScreenIdx(previewMode ? clampPreviewIdx(previewScreenIdx, screens.length) : 0);
+    setScreenIdx(0);
     setImageIdx(0);
-  }, [screensSeed, screens, previewMode, previewScreenIdx, clampPreviewIdx]);
-
-  // Po přepnutí záložky ve formuláři ihned ukaž tu obrazovku (i když seed layoutů zůstal stejný).
-  React.useEffect(() => {
-    if (!previewMode) return;
-    setScreenIdx(clampPreviewIdx(previewScreenIdx, orderedScreens.length));
-    setImageIdx(0);
-  }, [previewMode, previewScreenIdx, orderedScreens.length, clampPreviewIdx]);
+  }, [screensSeed, screens, previewMode, previewStatic]);
 
   const onImageError = React.useCallback((src: string) => {
     if (!src) return;
@@ -205,6 +194,7 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   const presetForRender: WelcomeLayoutPreset = layoutPreset;
   const multiScreen = orderedScreens.length > 1;
   const tickMs = rotateIntervalMs(rotateIntervalSec);
+  const freezeMotion = previewStatic || previewMode;
 
   React.useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -226,12 +216,12 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   localeRef.current = locale;
 
   React.useEffect(() => {
-    // Po volbě jazyka (odchod do menu) už nestrídat.
-    if (navigatingLang !== null) return;
+    // Po volbě jazyka (odchod do menu) už nestrídat. Admin náhled: žádná rotace.
+    if (navigatingLang !== null || freezeMotion) return;
 
     const nScreens = orderedScreens.length;
     const nImg = effectiveGalleryUrls.length;
-    const nLang = previewMode ? 0 : localeCodes.length;
+    const nLang = localeCodes.length;
     const shouldAdvanceScreens = nScreens > 1;
     const shouldAdvanceImages = !shouldAdvanceScreens && nImg > 1;
     if (!shouldAdvanceScreens && !shouldAdvanceImages && nLang <= 1) return;
@@ -254,10 +244,10 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
     return () => window.clearInterval(id);
   }, [
     effectiveGalleryUrls.length,
+    freezeMotion,
     localeCodes,
     navigatingLang,
     orderedScreens.length,
-    previewMode,
     setLocale,
     tickMs,
   ]);
@@ -265,7 +255,7 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   const slotAssignment = assignWelcomeShowcaseSlots(
     effectiveGalleryUrls,
     presetForRender,
-    multiScreen ? 0 : imageIdx,
+    freezeMotion || multiScreen ? 0 : imageIdx,
     { narrowWhenInsufficient: !previewMode },
   );
   const { slots, sufficient, uniqueCount, layoutPreset: renderPreset } = slotAssignment;
@@ -444,7 +434,7 @@ export function WelcomePage({
   screens,
   rotateIntervalSec = WELCOME_DEFAULT_ROTATE_INTERVAL_SEC,
   previewMode = false,
-  previewScreenIdx = 0,
+  previewStatic = false,
 }: {
   brandName: string;
   /** SSR: URL fotek pro aktivní / výchozí provozovnu (legacy / první obrazovka). */
@@ -456,8 +446,8 @@ export function WelcomePage({
   rotateIntervalSec?: number;
   /** Admin náhled — bez párování a bez navigace do menu. */
   previewMode?: boolean;
-  /** Admin: která obrazovka z formuláře se má v náhledu zvýraznit. */
-  previewScreenIdx?: number;
+  /** Admin: statický náhled jedné obrazovky (žádná rotace fotek / jazyků). */
+  previewStatic?: boolean;
 }) {
   const { locale, setLocale, t, availableLocales } = useLanguage();
   const { ready, needsPairing, pairingCode, pairingExpiresAtIso, restaurantName: boundRestaurantName } = usePosTableFields();
@@ -468,9 +458,6 @@ export function WelcomePage({
     [screens, showcaseImageUrls, layoutPreset],
   );
   const resolvedInterval = parseWelcomeRotateIntervalSec(rotateIntervalSec);
-  const resolvedPreviewScreenIdx = previewMode
-    ? Math.min(Math.max(0, previewScreenIdx), Math.max(0, resolvedScreens.length - 1))
-    : 0;
 
   const onSelectLanguage = React.useCallback(
     (code: string) => {
@@ -532,8 +519,8 @@ export function WelcomePage({
       </div>
     );
 
-  // Remount when form-driven preview inputs change so layout/photos/interval never stick on stale state.
-  const innerKey = `${previewMode ? `p${resolvedPreviewScreenIdx}` : "k"}::${resolvedInterval}::${resolvedScreens
+  // Remount when form-driven preview inputs change so layout/photos never stick on stale state.
+  const innerKey = `${previewMode ? "p" : "k"}::${previewStatic ? "s" : "m"}::${resolvedInterval}::${resolvedScreens
     .map((s) => `${s.layoutPreset}:${s.imageUrls.join(",")}`)
     .join("|")}`;
 
@@ -551,7 +538,7 @@ export function WelcomePage({
       screens={resolvedScreens}
       rotateIntervalSec={resolvedInterval}
       previewMode={previewMode}
-      previewScreenIdx={resolvedPreviewScreenIdx}
+      previewStatic={previewStatic}
     />
   );
 }

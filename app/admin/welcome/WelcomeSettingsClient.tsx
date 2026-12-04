@@ -190,12 +190,10 @@ const PREVIEW_DESIGN_H = 800;
 function WelcomeLivePreview({
   brandName,
   screens,
-  rotateIntervalSec,
   activeScreenIdx,
 }: {
   brandName: string;
   screens: readonly WelcomeScreenConfig[];
-  rotateIntervalSec: number;
   activeScreenIdx: number;
 }) {
   const { t } = useAdminLanguage();
@@ -221,6 +219,11 @@ function WelcomeLivePreview({
   }, []);
 
   const safePreviewIdx = Math.min(Math.max(0, activeScreenIdx), Math.max(0, screens.length - 1));
+  // Náhled = jen aktivní záložka: její layout + vyplněné sloty (žádná rotace přes ostatní obrazovky).
+  const activePreviewScreens = React.useMemo(() => {
+    const screen = screens[safePreviewIdx] ?? screens[0];
+    return screen ? [screen] : [];
+  }, [screens, safePreviewIdx]);
 
   return (
     <aside className="welcomeAdminPreview" aria-label={t("admin.welcome.previewAria")}>
@@ -236,10 +239,9 @@ function WelcomeLivePreview({
           >
             <WelcomePage
               brandName={brandName}
-              screens={screens}
-              rotateIntervalSec={rotateIntervalSec}
+              screens={activePreviewScreens}
               previewMode
-              previewScreenIdx={safePreviewIdx}
+              previewStatic
             />
           </div>
         </div>
@@ -1079,7 +1081,6 @@ export function WelcomeSettingsClient({
         <WelcomeLivePreview
           brandName={brandName}
           screens={previewScreens}
-          rotateIntervalSec={rotateIntervalSec}
           activeScreenIdx={safeActiveIdx}
         />
       </div>
