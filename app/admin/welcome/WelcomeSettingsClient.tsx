@@ -9,7 +9,6 @@ import { WelcomePage } from "../../../components/WelcomePage";
 
 import { parseWelcomeLayoutPreset, type WelcomeLayoutPreset } from "../../../lib/menu/welcomeLayoutPreset";
 import { parseWelcomeMenuItemRef, welcomeMenuItemRef } from "../../../lib/menu/welcomeMenuItemRef";
-import { WELCOME_SHOWCASE_IMAGE_URLS } from "../../../lib/menu/welcomeShowcaseImages";
 import { uniqueWelcomeImageUrls, welcomeLayoutVisibleSlotCount } from "../../../lib/menu/welcomeShowcaseSlots";
 import {
   parseWelcomeRotateIntervalSec,
@@ -169,20 +168,13 @@ function messageFromWelcomeUploadFailure(t: TFn, res: Response, bodyText: string
   return t("admin.welcome.uploadFailed");
 }
 
-function fallbackShowcaseUrls(): string[] {
-  const u = [...WELCOME_SHOWCASE_IMAGE_URLS];
-  while (u.length < 3 && WELCOME_SHOWCASE_IMAGE_URLS.length > 0) {
-    u.push(WELCOME_SHOWCASE_IMAGE_URLS[u.length % WELCOME_SHOWCASE_IMAGE_URLS.length]!);
-  }
-  return u.slice(0, WELCOME_MAX_URLS_PER_SCREEN);
-}
-
+/** URL fotek pro náhled — přesně formulář (menu-item refs → aktuální fotka), bez stock fallbacku. */
 function resolvePreviewUrlsForScreen(
   urls: string[],
   menuItemPhotos: Record<string, MenuItemPhotoRef>,
 ): string[] {
   const uniqueSaved = uniqueWelcomeImageUrls(cleanedUrlsFromEditor(urls));
-  const resolved = uniqueWelcomeImageUrls(
+  return uniqueWelcomeImageUrls(
     uniqueSaved
       .map((u) => {
         const itemId = parseWelcomeMenuItemRef(u);
@@ -190,9 +182,6 @@ function resolvePreviewUrlsForScreen(
       })
       .filter(Boolean),
   );
-  if (resolved.length > 0) return resolved;
-  // Stejná výchozí sada jako veřejná welcome stránka (doplnění na 3 sloty).
-  return fallbackShowcaseUrls();
 }
 
 const PREVIEW_DESIGN_W = 1280;
@@ -202,10 +191,12 @@ function WelcomeLivePreview({
   brandName,
   screens,
   rotateIntervalSec,
+  activeScreenIdx,
 }: {
   brandName: string;
   screens: readonly WelcomeScreenConfig[];
   rotateIntervalSec: number;
+  activeScreenIdx: number;
 }) {
   const { t } = useAdminLanguage();
   const stageRef = React.useRef<HTMLDivElement | null>(null);
@@ -229,6 +220,8 @@ function WelcomeLivePreview({
     };
   }, []);
 
+  const safePreviewIdx = Math.min(Math.max(0, activeScreenIdx), Math.max(0, screens.length - 1));
+
   return (
     <aside className="welcomeAdminPreview" aria-label={t("admin.welcome.previewAria")}>
       <div className="welcomeAdminPreviewLabel">
@@ -246,6 +239,7 @@ function WelcomeLivePreview({
               screens={screens}
               rotateIntervalSec={rotateIntervalSec}
               previewMode
+              previewScreenIdx={safePreviewIdx}
             />
           </div>
         </div>
@@ -1086,6 +1080,7 @@ export function WelcomeSettingsClient({
           brandName={brandName}
           screens={previewScreens}
           rotateIntervalSec={rotateIntervalSec}
+          activeScreenIdx={safeActiveIdx}
         />
       </div>
 

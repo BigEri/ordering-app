@@ -118,6 +118,7 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   screens,
   rotateIntervalSec,
   previewMode = false,
+  previewScreenIdx = 0,
 }: {
   onSelectLanguage: (code: string) => void;
   navigatingLang: string | null;
@@ -130,12 +131,18 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   screens: readonly WelcomeScreenConfig[];
   rotateIntervalSec: number;
   previewMode?: boolean;
+  /** Admin: index obrazovky právě editované ve formuláři. */
+  previewScreenIdx?: number;
 }) {
   const langCount = availableLocales.length;
   const langCols = Math.max(1, Math.min(3, langCount));
   const langMaxRem = langCols === 1 ? 20 : langCols === 2 ? 32 : 44;
 
   const screensSeed = screens.map((s) => `${s.layoutPreset}:${s.imageUrls.join(",")}`).join("|");
+  const clampPreviewIdx = React.useCallback(
+    (idx: number, len: number) => Math.min(Math.max(0, idx), Math.max(0, len - 1)),
+    [],
+  );
   // DŮLEŽITÉ: tento Client Component se SSR renderuje.
   // Random shuffle v initial state by způsobil hydration mismatch (server a klient vygenerují jiné pořadí).
   // Proto je initial pořadí deterministické a shuffle děláme až po mountu v effectu.
@@ -144,7 +151,9 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
   );
   const [failedUrls, setFailedUrls] = React.useState<Set<string>>(() => new Set());
   const [reduceMotion, setReduceMotion] = React.useState(false);
-  const [screenIdx, setScreenIdx] = React.useState(0);
+  const [screenIdx, setScreenIdx] = React.useState(() =>
+    previewMode ? clampPreviewIdx(previewScreenIdx, Math.max(1, screens.length)) : 0,
+  );
   const [imageIdx, setImageIdx] = React.useState(0);
 
   React.useEffect(() => {
@@ -152,14 +161,22 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
     setOrderedScreens(
       screens.map((s) => ({
         layoutPreset: s.layoutPreset,
-        // Při více obrazovkách držíme pořadí slotů; u jedné obrazovky shuffle jako dřív.
-        imageUrls: multi ? [...s.imageUrls] : shuffleUrls(baseGalleryFromProps(s.imageUrls)),
+        // Admin náhled: pořadí slotů = formulář. Kiosk: u jedné obrazovky shuffle jako dřív.
+        imageUrls:
+          previewMode || multi ? [...s.imageUrls] : shuffleUrls(baseGalleryFromProps(s.imageUrls)),
       })),
     );
     setFailedUrls(new Set());
-    setScreenIdx(0);
+    setScreenIdx(previewMode ? clampPreviewIdx(previewScreenIdx, screens.length) : 0);
     setImageIdx(0);
-  }, [screensSeed, screens]);
+  }, [screensSeed, screens, previewMode, previewScreenIdx, clampPreviewIdx]);
+
+  // Po přepnutí záložky ve formuláři ihned ukaž tu obrazovku (i když seed layoutů zůstal stejný).
+  React.useEffect(() => {
+    if (!previewMode) return;
+    setScreenIdx(clampPreviewIdx(previewScreenIdx, orderedScreens.length));
+    setImageIdx(0);
+  }, [previewMode, previewScreenIdx, orderedScreens.length, clampPreviewIdx]);
 
   const onImageError = React.useCallback((src: string) => {
     if (!src) return;
@@ -214,7 +231,7 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
 
     const nScreens = orderedScreens.length;
     const nImg = effectiveGalleryUrls.length;
-    const nLang = localeCodes.length;
+    const nLang = previewMode ? 0 : localeCodes.length;
     const shouldAdvanceScreens = nScreens > 1;
     const shouldAdvanceImages = !shouldAdvanceScreens && nImg > 1;
     if (!shouldAdvanceScreens && !shouldAdvanceImages && nLang <= 1) return;
@@ -235,12 +252,21 @@ const WelcomeShowcaseInner = React.memo(function WelcomeShowcaseInner({
     }, tickMs);
 
     return () => window.clearInterval(id);
-  }, [effectiveGalleryUrls.length, localeCodes, navigatingLang, orderedScreens.length, setLocale, tickMs]);
+  }, [
+    effectiveGalleryUrls.length,
+    localeCodes,
+    navigatingLang,
+    orderedScreens.length,
+    previewMode,
+    setLocale,
+    tickMs,
+  ]);
 
   const slotAssignment = assignWelcomeShowcaseSlots(
     effectiveGalleryUrls,
     presetForRender,
     multiScreen ? 0 : imageIdx,
+    { narrowWhenInsufficient: !previewMode },
   );
   const { slots, sufficient, uniqueCount, layoutPreset: renderPreset } = slotAssignment;
   const insufficientMsg = !sufficient ? welcomeLayoutInsufficientMessage(layoutPreset, uniqueCount) : null;
@@ -418,6 +444,7 @@ export function WelcomePage({
   screens,
   rotateIntervalSec = WELCOME_DEFAULT_ROTATE_INTERVAL_SEC,
   previewMode = false,
+  previewScreenIdx = 0,
 }: {
   brandName: string;
   /** SSR: URL fotek pro aktivní / výchozí provozovnu (legacy / první obrazovka). */
@@ -429,6 +456,8 @@ export function WelcomePage({
   rotateIntervalSec?: number;
   /** Admin náhled — bez párování a bez navigace do menu. */
   previewMode?: boolean;
+  /** Admin: která obrazovka z formuláře se má v náhledu zvýraznit. */
+  previewScreenIdx?: number;
 }) {
   const { locale, setLocale, t, availableLocales } = useLanguage();
   const { ready, needsPairing, pairingCode, pairingExpiresAtIso, restaurantName: boundRestaurantName } = usePosTableFields();
@@ -439,6 +468,9 @@ export function WelcomePage({
     [screens, showcaseImageUrls, layoutPreset],
   );
   const resolvedInterval = parseWelcomeRotateIntervalSec(rotateIntervalSec);
+  const resolvedPreviewScreenIdx = previewMode
+    ? Math.min(Math.max(0, previewScreenIdx), Math.max(0, resolvedScreens.length - 1))
+    : 0;
 
   const onSelectLanguage = React.useCallback(
     (code: string) => {
@@ -500,7 +532,8 @@ export function WelcomePage({
       </div>
     );
 
-  const innerKey = `${resolvedInterval}::${resolvedScreens
+  // Remount when form-driven preview inputs change so layout/photos/interval never stick on stale state.
+  const innerKey = `${previewMode ? `p${resolvedPreviewScreenIdx}` : "k"}::${resolvedInterval}::${resolvedScreens
     .map((s) => `${s.layoutPreset}:${s.imageUrls.join(",")}`)
     .join("|")}`;
 
@@ -518,6 +551,7 @@ export function WelcomePage({
       screens={resolvedScreens}
       rotateIntervalSec={resolvedInterval}
       previewMode={previewMode}
+      previewScreenIdx={resolvedPreviewScreenIdx}
     />
   );
 }
