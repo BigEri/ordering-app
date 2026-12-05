@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Platba předem — Tableflow</title>
+    <meta
+      name="description"
+      content="Platba předem u Tableflow: host objedná na tabletu, zaplatí kartou přes QR a XPay na telefonu. Do Dotykačky a do kuchyně jde objednávka až po úspěšné platbě. Zapíná se v administraci."
+    />
+    <meta property="og:title" content="Platba předem — Tableflow" />
+    <meta
+      property="og:description"
+      content="Objednávka od stolu se do Dotykačky dostane až po zaplacení přes XPay (QR na tabletu, platba na telefonu). Režim zapnete v administraci."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="cs_CZ" />
+    <meta property="og:url" content="https://www.tableflow.cz/platba-predem/" />
+    <meta property="og:image" content="https://www.tableflow.cz/assets/tablet-at-table-hero.jpg" />
+    <link rel="canonical" href="https://www.tableflow.cz/platba-predem/" />
+    <meta name="theme-color" content="#f3f0e8" />
+    <link rel="icon" href="../assets/tableflow-icon.png" type="image/png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,620;1,9..144,500&family=PT+Serif:ital,wght@0,400;0,700;1,400;1,700&family=Source+Sans+3:ital,wght@0,400;0,600;0,700;1,400&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="../styles.css?v=stage55" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Co je platba předem u Tableflow?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Při zapnuté platbě předem host nejdřív zaplatí objednávku kartou přes XPay (QR na tabletu, platba na telefonu). Teprve po úspěšné platbě se objednávka vytvoří v Dotykačce a kuchyně na ní začne pracovat."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "S jakou pokladnou platba předem funguje?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Platba předem je dostupná pro Dotykačku s aktivním XPay. U Storyous platba kartou přes tablet Tableflow není dostupná — režim platby předem se na Storyous nevztahuje."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Jak host zaplatí?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Na tabletu se zobrazí QR kód. Host ho naskenuje telefonem a dokončí platbu kartou přes XPay. Tablet zůstává u stolu — nepřesměrovává se na platební stránku."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Lze u platby předem dát spropitné?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Ano. U platby předem může host přidat spropitné. Platí se kartou; přivolání obsluhy zůstává dostupné."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Jak se platba předem zapne?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "V administraci Tableflow u provozovny s Dotykačkou a aktivním XPay. Přepínač „Platba předem“ zapne nebo vypne režim pro celou provozovnu."
+            }
+          }
+        ]
+      }
+    </script>
+    <script src="../analytics.js" defer></script>
+    <script>document.documentElement.classList.add("js");</script>
+  </head>
+  <body data-source="platba-predem">
+    <a class="skip" href="#top">Přeskočit na obsah</a>
+
+    <header class="top">
+      <a class="top__brand" href="../" aria-label="Tableflow, úvod">
+        <img src="../assets/tableflow-icon.png" alt="" width="36" height="36" />
+        <span>Tableflow</span>
+      </a>
+      <button class="top__toggle" type="button" aria-expanded="false" aria-controls="site-nav" aria-label="Otevřít menu">
+        <span></span>
+        <span></span>
+      </button>
+      <nav class="top__nav" id="site-nav" aria-label="Hlavní">
+        <a href="#jak">Jak to funguje</a>
+        <a href="#proc">Přínosy</a>
+        <a href="#faq">FAQ</a>
+        <a class="top__cta" href="#kontakt">Domluvit prezentaci</a>
+      </nav>
+    </header>
+
+    <main id="top">
+      <section class="land-hero" aria-labelledby="hero-title">
+        <p class="land-hero__kicker">Režim pro Dotykačku a XPay</p>
+        <h1 id="hero-title">Platba předem</h1>
+        <p class="land-hero__lead">
+          Host objedná na tabletu u stolu a nejdřív zaplatí kartou přes QR a XPay na svém telefonu.
+          Teprve po úspěšné platbě se objednávka dostane do Dotykačky — a kuchyně i obsluha na ní začnou pracovat.
+          Režim zapnete v administraci; bez zaplacení do pokladny nic neodejde.
+        </p>
+        <div class="land-hero__actions">
+          <a class="btn" href="#kontakt">Domluvit prezentaci</a>
+          <a class="btn btn--ghost" href="../qr-platba-v-restauraci/">QR platba v restauraci</a>
+        </div>
+        <figure class="land-hero__media">
+          <img
+            src="../assets/menu-xpay-qr.png"
+            alt="QR kód pro platbu předem na tabletu Tableflow"
+            width="1280"
+            height="720"
+          />
+        </figure>
+      </section>
+
+      <section class="land-intro" id="jak" aria-labelledby="flow-title">
+        <h2 id="flow-title">Jak platba předem probíhá</h2>
+        <ol class="land-steps">
+          <li>
+            <h3>Objednávka na tabletu</h3>
+            <p>
+              Host vybere jídlo a pití, zkontroluje košík a odešle objednávku.
+              V tomto režimu se zatím nic neposílá do Dotykačky — kuchyně ještě nezačne.
+            </p>
+          </li>
+          <li>
+            <h3>QR na tabletu, platba na telefonu</h3>
+            <p>
+              Na tabletu se zobrazí QR kód. Host ho naskenuje telefonem a zaplatí kartou přes XPay.
+              Tablet u stolu zůstává; nepřesměrovává se na platební stránku. Spropitné je možné přidat.
+            </p>
+          </li>
+          <li>
+            <h3>Až po zaplacení do Dotykačky</h3>
+            <p>
+              Po úspěšné platbě Tableflow vytvoří objednávku v Dotykačce a účet uzavře.
+              Host dostane potvrzení; kuchyně a obsluha vidí zaplacenou objednávku a mohou ji připravit.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="voices" id="proc" aria-labelledby="why-title">
+        <h2 id="why-title">Proč platba předem dává smysl</h2>
+        <div class="voices__grid">
+          <article>
+            <p>Provoz</p>
+            <h3>Kuchyně vaří až po zaplacení</h3>
+            <span>Bez úspěšné karty se objednávka do Dotykačky neodešle — méně rizika nevyřízených účtů ve špičce.</span>
+          </article>
+          <article>
+            <p>Host</p>
+            <h3>Známý QR postup</h3>
+            <span>Objednávka na tabletu, platba na telefonu. Stejný princip jako u QR platby účtu — jen dřív v procesu.</span>
+          </article>
+          <article>
+            <p>Provozovna</p>
+            <h3>Přepínač v administraci</h3>
+            <span>Režim zapnete u Dotykačky s aktivním XPay. Vypnete ho, když chcete znovu platbu až na konci návštěvy.</span>
+          </article>
+        </div>
+      </section>
+
+      <section class="land-compare" aria-labelledby="compare-title">
+        <div class="land-compare__inner">
+          <h2 id="compare-title">Platba předem ≠ platba na konci</h2>
+          <p>
+            Výchozí režim Tableflow posílá objednávku do pokladny hned a účet se platí později.
+            S platbou předem se pořadí otočí: nejdřív XPay na telefonu hosta, teprve potom Dotykačka a kuchyně.
+            Platí se kartou; přivolání obsluhy zůstává. U Storyous tento režim není — platba kartou přes tablet Tableflow u Storyous není dostupná.
+          </p>
+          <ul>
+            <li>Dotykačka + aktivní XPay</li>
+            <li>QR na tabletu, platba kartou na telefonu</li>
+            <li>Objednávka do pokladny až po úspěšné platbě</li>
+            <li>Spropitné možné; admin přepínač u provozovny</li>
+          </ul>
+          <a class="btn btn--ghost" href="../propojeni-s-pokladnou/">Propojení s pokladnou</a>
+        </div>
+        <figure class="land-compare__photo">
+          <img
+            src="../assets/tablet-at-table.jpg?v=7"
+            alt="Tablet Tableflow u stolu připravený k objednávce s platbou předem"
+            width="819"
+            height="1024"
+          />
+        </figure>
+      </section>
+
+      <section class="land-intro" id="detail" aria-labelledby="detail-title">
+        <h2 id="detail-title">Co režim zahrnuje</h2>
+        <ol class="land-steps">
+          <li>
+            <h3>Jen karta přes XPay</h3>
+            <p>
+              Platba předem běží přes XPay napojené na Dotykačku. Tableflow platby samo nepřijímá ani nezpracovává —
+              drží cestu od košíku k QR a po zaplacení k pokladně.
+            </p>
+          </li>
+          <li>
+            <h3>Spropitné a další kola</h3>
+            <p>
+              Host může přidat spropitné. Další objednávky ve stejné návštěvě zůstávají v režimu platby předem,
+              dokud ho v administraci nevypnete.
+            </p>
+          </li>
+          <li>
+            <h3>Obsluha zůstává k dispozici</h3>
+            <p>
+              Přivolání obsluhy z tabletu funguje dál. Hotovost přes tablet v tomto režimu není —
+              účet se uzavírá kartou po odeslání košíku.
+            </p>
+          </li>
+        </ol>
+      </section>
+
+      <section class="land-related" aria-labelledby="related-title">
+        <h2 id="related-title">Související témata</h2>
+        <ul>
+          <li><a href="../qr-platba-v-restauraci/">QR platba v restauraci</a></li>
+          <li><a href="../propojeni-s-pokladnou/">Propojení s pokladnou</a></li>
+          <li><a href="../objednavani-od-stolu/">Objednávání od stolu</a></li>
+          <li><a href="../objednavkovy-system-pro-restaurace/">Objednávkový systém pro restaurace</a></li>
+        </ul>
+      </section>
+
+      <section class="faq" id="faq" aria-labelledby="faq-title">
+        <h2 id="faq-title">Časté otázky k platbě předem</h2>
+        <div class="faq__list">
+          <details class="faq__item">
+            <summary>Co je platba předem u Tableflow?</summary>
+            <p>
+              Při zapnutém režimu host nejdřív zaplatí objednávku kartou přes XPay (QR na tabletu, platba na telefonu).
+              Teprve po úspěšné platbě se objednávka vytvoří v Dotykačce a kuchyně na ní začne pracovat.
+            </p>
+          </details>
+          <details class="faq__item">
+            <summary>S jakou pokladnou to funguje?</summary>
+            <p>
+              S Dotykačkou a aktivním XPay. U Storyous platba kartou přes tablet Tableflow není dostupná —
+              režim platby předem se na Storyous nevztahuje.
+            </p>
+          </details>
+          <details class="faq__item">
+            <summary>Jak host zaplatí?</summary>
+            <p>
+              Na tabletu se zobrazí QR kód. Host ho naskenuje telefonem a dokončí platbu kartou přes XPay.
+              Tablet u stolu nepřesměrovává na platební stránku.
+            </p>
+          </details>
+          <details class="faq__item">
+            <summary>Lze dát spropitné?</summary>
+            <p>Ano. U platby předem může host přidat spropitné. Platí se kartou; přivolání obsluhy zůstává dostupné.</p>
+          </details>
+          <details class="faq__item">
+            <summary>Jak se režim zapne?</summary>
+            <p>
+              V administraci Tableflow u provozovny s Dotykačkou a aktivním XPay.
+              Přepínač „Platba předem“ zapne nebo vypne režim pro celou provozovnu.
+            </p>
+          </details>
+          <details class="faq__item">
+            <summary>Co když host nezaplatí?</summary>
+            <p>
+              Bez úspěšné platby se do Dotykačky nic neodešle. Košík na tabletu zůstane a host může platbu zkusit znovu,
+              nebo přivolat obsluhu.
+            </p>
+          </details>
+        </div>
+      </section>
+
+      <section class="close" id="kontakt" aria-labelledby="contact-title">
+        <figure class="close__photo">
+          <img src="../assets/hero-studio-lineup.jpg" alt="Tableflow připravený do restaurace" width="900" height="1120" />
+        </figure>
+        <div class="close__sheet">
+          <h2 id="contact-title">Chcete platbu předem u vaší Dotykačky?</h2>
+          <p>
+            Napište na <a href="mailto:info@tableflow.cz">info@tableflow.cz</a> nebo vyplňte formulář.
+            Projdeme XPay, počet stolů a jestli se vám hodí platba předem, nebo až na konci návštěvy.
+          </p>
+          <div class="close__actions">
+            <a class="btn" href="#contact-form">Domluvit prezentaci</a>
+            <a class="btn btn--ghost" href="mailto:info@tableflow.cz">Napsat nám</a>
+          </div>
+          <form class="contact__form" id="contact-form" novalidate>
+            <input class="contact__honey" type="checkbox" name="botcheck" tabindex="-1" autocomplete="off" aria-hidden="true" />
+            <label>
+              <span class="contact__label">Název provozovny<span class="req" aria-hidden="true">*</span></span>
+              <input type="text" name="venue" required autocomplete="organization" placeholder="Např. Restaurace U Stolu" />
+            </label>
+            <label>
+              <span class="contact__label">E-mail<span class="req" aria-hidden="true">*</span></span>
+              <input type="email" name="email" required autocomplete="email" placeholder="vas@email.cz" />
+            </label>
+            <div class="contact__pair">
+              <label>
+                Telefon
+                <input type="tel" name="phone" autocomplete="tel" placeholder="+420 …" />
+              </label>
+              <label>
+                Počet stolů
+                <input type="number" name="tables" min="1" inputmode="numeric" placeholder="např. 12" />
+              </label>
+            </div>
+            <label>
+              Zpráva
+              <textarea name="message" rows="3" placeholder="Zajímá vás platba předem s Dotykačkou a XPay?"></textarea>
+            </label>
+            <button class="btn" type="submit" id="contact-submit">Domluvit prezentaci</button>
+            <p class="contact__status" id="contact-status" role="status" aria-live="polite" hidden></p>
+          </form>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <div class="foot__brand">
+        <img src="../assets/tableflow-icon.png" alt="" width="28" height="28" />
+        <span>Tableflow</span>
+      </div>
+      <p>Platba předem — nejdřív karta přes XPay, teprve potom Dotykačka a kuchyně.</p>
+      <nav class="foot__links" aria-label="Další stránky">
+        <a href="../">Úvod</a>
+        <a href="../qr-platba-v-restauraci/">QR platba</a>
+        <a href="../propojeni-s-pokladnou/">Propojení s pokladnou</a>
+        <a href="../objednavani-od-stolu/">Objednávání od stolu</a>
+        <a href="mailto:info@tableflow.cz">info@tableflow.cz</a>
+      </nav>
+    </footer>
+
+    <script src="../site-common.js" defer></script>
+  </body>
+</html>
