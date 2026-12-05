@@ -376,8 +376,8 @@ export async function createCartXpayPayment(input: {
     orderId: paymentId,
     description: `Tableflow prepaid ${input.tableLabel?.trim() || `stul ${tableIdNum}`}`,
     language: xpayLanguageFromLocale(input.locale),
-    resultUrl: `${appBase}/pay/xpay/result?status=ok&pid=${encodeURIComponent(paymentId)}`,
-    cancelUrl: `${appBase}/pay/xpay/result?status=cancel&pid=${encodeURIComponent(paymentId)}`,
+    resultUrl: `${appBase}/pay/xpay/result?status=ok&pid=${encodeURIComponent(paymentId)}&prepaid=1`,
+    cancelUrl: `${appBase}/pay/xpay/result?status=cancel&pid=${encodeURIComponent(paymentId)}&prepaid=1`,
     notificationUrl: `${appBase}/api/integrations/xpay/notification`,
     // Nexi očekává TTL v hodinách; 5min frakce dělá link EXPIRED. Abandon ~5 min řeší expireStalePrepaidPayments.
     expirationHours: PREPAID_XPAY_LINK_EXPIRATION_HOURS,

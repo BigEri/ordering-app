@@ -36,6 +36,12 @@ import { useMenuCart, type MenuCartState } from "../../components/MenuCartProvid
 import { useOrders } from "../../components/OrdersProvider";
 import { XpayQrDialog, type XpayKioskPayment } from "../../components/XpayQrDialog";
 import { requestTableBillSyncBurst } from "../../lib/client/tableBillSync";
+import {
+  clearWebPrepaidPending,
+  loadWebPrepaidPending,
+  saveWebPrepaidPending,
+  shouldUseWebPrepaidRedirect,
+} from "../../lib/client/webPrepaidSession";
 import { markStoryousSessionOrder, rememberStoryousOrderId } from "../../lib/client/storyousKioskSession";
 import {
   buildDotykackaPosCustomizations,
@@ -203,10 +209,13 @@ export function MenuBrowseClient({
   const online = useBrowserOnline();
   const {
     posTableFields,
+    tableId,
     tableLabel: tableLabelDisplay,
     pairingCode,
     pairingExpiresAtIso,
     needsPairing,
+    webPrepaidGuest,
+    setGuestTable,
     restaurantName: boundRestaurantName,
     requirePrepaidOrder,
   } = usePosTableFields();
@@ -226,6 +235,7 @@ export function MenuBrowseClient({
   const [customizeItem, setCustomizeItem] = React.useState<MenuItemData | null>(null);
   const [prepaidTipPct, setPrepaidTipPct] = React.useState<0 | 5 | 10 | 15>(0);
   const [prepaidPayment, setPrepaidPayment] = React.useState<XpayKioskPayment | null>(null);
+  const [guestTableDraft, setGuestTableDraft] = React.useState("");
   const prepaidClientRequestIdRef = React.useRef<string | null>(null);
   const orderPosErrRef = React.useRef<string | null>(null);
   const hasPendingOrderRef = React.useRef(false);
@@ -1035,8 +1045,9 @@ export function MenuBrowseClient({
     }
 
     const fields = posTableFields();
-    if (!String(fields.tableId ?? "").trim()) {
-      setOrderPosErrorKey("pos.error.tableId");
+    const tableIdStr = String(fields.tableId ?? "").trim();
+    if (!tableIdStr || !/^\d+$/.test(tableIdStr)) {
+      setOrderPosErrorKey(webPrepaidGuest ? "menu.prepaid.needTable" : "pos.error.tableId");
       return;
     }
 
@@ -1083,7 +1094,24 @@ export function MenuBrowseClient({
           uiSnapshot: { lines: linesStore.map(({ name, qty, unitPriceCzk }) => ({ name, qty, unitPriceCzk })), totalCzk: totalCzkPos },
         });
         if (xr.ok && xr.data.paymentId && xr.data.payUrl) {
-          setPrepaidPayment({ ...xr.data, prepaid: true });
+          const payment = { ...xr.data, prepaid: true };
+          if (shouldUseWebPrepaidRedirect()) {
+            saveWebPrepaidPending({
+              paymentId: payment.paymentId,
+              payUrl: payment.payUrl,
+              amountCzk: payment.amountCzk,
+              tipAmountCzk: payment.tipAmountCzk,
+              deviceId: String(fields.deviceId ?? ""),
+              tableId: tableIdStr,
+              tableLabel: typeof fields.tableLabel === "string" ? fields.tableLabel : undefined,
+              restaurantId: restaurantId || null,
+              clientRequestId: prepaidClientRequestIdRef.current,
+              prepaidUiSnapshot: payment.prepaidUiSnapshot ?? null,
+            });
+            window.location.assign(payment.payUrl);
+            return;
+          }
+          setPrepaidPayment(payment);
           setCartOpen(true);
           return;
         }
@@ -1176,6 +1204,7 @@ export function MenuBrowseClient({
     prepaidCheckout,
     prepaidTipPct,
     newClientRequestId,
+    webPrepaidGuest,
   ]);
 
   const onPrepaidFulfilled = React.useCallback(
@@ -1189,6 +1218,7 @@ export function MenuBrowseClient({
         addOrder({ lines, totalCzk });
       }
       prepaidClientRequestIdRef.current = null;
+      clearWebPrepaidPending();
       setPrepaidPayment(null);
       applyCart(() => ({}), { skipPendingGuard: true });
       setCartOpen(false);
@@ -1252,7 +1282,29 @@ export function MenuBrowseClient({
       <MenuCartSessionSync restaurantId={restaurantId} enabled />
     ) : null;
 
-  if (menuVariant === "guest" && needsPairing && !adminPreview) {
+  React.useEffect(() => {
+    if (adminPreview || menuVariant !== "guest" || !prepaidCheckout) return;
+    const pending = loadWebPrepaidPending();
+    if (!pending?.paymentId) return;
+    if (pending.tableId && /^\d+$/.test(pending.tableId)) {
+      setGuestTable(pending.tableId, pending.tableLabel);
+    }
+    if (pending.clientRequestId) {
+      prepaidClientRequestIdRef.current = pending.clientRequestId;
+    }
+    setPrepaidPayment({
+      paymentId: pending.paymentId,
+      payUrl: pending.payUrl,
+      qrDataUrl: null,
+      amountCzk: pending.amountCzk,
+      tipAmountCzk: pending.tipAmountCzk,
+      prepaid: true,
+      prepaidUiSnapshot: pending.prepaidUiSnapshot ?? null,
+      status: "pending",
+    });
+  }, [adminPreview, menuVariant, prepaidCheckout, setGuestTable]);
+
+  if (menuVariant === "guest" && needsPairing && !webPrepaidGuest && !adminPreview) {
     return (
       <>
         {menuCartSessionSync}
@@ -1359,9 +1411,67 @@ export function MenuBrowseClient({
           ) : null}
           <div className="menuPageTitleRow">
             <h1 className="menuPageTitle">{displayRestaurantName}</h1>
-            <span className="menuPageMetaChip">{tableLabelDisplay}</span>
+            {tableLabelDisplay ? <span className="menuPageMetaChip">{tableLabelDisplay}</span> : null}
           </div>
           <p className="menuPageIntro">{t("menu.intro")}</p>
+          {webPrepaidGuest && prepaidCheckout ? (
+            <div
+              className="menuPrepaidTablePick"
+              style={{
+                marginTop: 14,
+                padding: "12px 14px",
+                borderRadius: 12,
+                border: "1px solid rgba(255,255,255,0.12)",
+                background: "rgba(0,0,0,0.18)",
+                display: "grid",
+                gap: 8,
+                maxWidth: 420,
+              }}
+            >
+              <strong style={{ fontSize: 14 }}>{t("menu.prepaid.tableTitle")}</strong>
+              <p className="textMuted2" style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>
+                {t("menu.prepaid.tableHint")}
+              </p>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={guestTableDraft || (tableId && /^\d+$/.test(tableId) ? tableId : "")}
+                  onChange={(e) => setGuestTableDraft(e.target.value.replace(/\D/g, "").slice(0, 8))}
+                  placeholder={t("menu.prepaid.tablePlaceholder")}
+                  aria-label={t("menu.prepaid.tableTitle")}
+                  style={{
+                    flex: "1 1 120px",
+                    minWidth: 100,
+                    padding: "10px 12px",
+                    borderRadius: 10,
+                    border: "1px solid rgba(255,255,255,0.2)",
+                    background: "rgba(0,0,0,0.25)",
+                    color: "inherit",
+                    fontSize: 16,
+                  }}
+                />
+                <button
+                  type="button"
+                  className="chip"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => {
+                    const next = (guestTableDraft || tableId).trim();
+                    if (!/^\d+$/.test(next)) {
+                      setOrderPosErrorKey("menu.prepaid.needTable");
+                      return;
+                    }
+                    setGuestTable(next);
+                    setGuestTableDraft(next);
+                    setOrderPosErrorKey(null);
+                  }}
+                >
+                  {t("menu.prepaid.tableSave")}
+                </button>
+              </div>
+            </div>
+          ) : null}
 
           {menuVariant === "editor" ? (
             <p className="menuEditorHint" role="note">
@@ -1817,7 +1927,7 @@ export function MenuBrowseClient({
               {prepaidCheckout ? (
                 <div className="billTipBlock" style={{ marginBottom: 12 }}>
                   <p className="textMuted2" style={{ margin: "0 0 8px", fontSize: 13, lineHeight: 1.45 }}>
-                    {t("menu.prepaid.payHint")}
+                    {shouldUseWebPrepaidRedirect() ? t("menu.prepaid.payHintWeb") : t("menu.prepaid.payHint")}
                   </p>
                   <span className="billTipLabel" id="prepaid-tip-label">
                     {t("bill.tip")}

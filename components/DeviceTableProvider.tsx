@@ -375,6 +375,13 @@ type DeviceTableContextValue = {
   pairingCode: string | null;
   pairingExpiresAtIso: string | null;
   needsPairing: boolean;
+  /**
+   * Veřejný web (prohlížeč, ne kiosk APK) + platba předem u provozovny:
+   * menu/objednávka bez párování tabletu; stůl host zadá / přijde z URL.
+   */
+  webPrepaidGuest: boolean;
+  /** Host na webu zvolí číslo stolu (Dotykačka table id). */
+  setGuestTable: (tableId: string, tableLabel?: string) => void;
   /** Pole pro POS včetně deviceId — aby server mohl spárovat objednávku se zařízením v /admin/devices. */
   posTableFields: () => { tableId: string; tableLabel: string; deviceId: string; restaurantId?: string | null };
   /** Název provozovny z vazby tabletu (ne výchozí PUBLIC_RESTAURANT_ID). */
@@ -399,11 +406,14 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
   const [boundRestaurantName, setBoundRestaurantName] = React.useState<string | null>(null);
   const [tillSource, setTillSource] = React.useState<"dotykacka" | "storyous" | null>(null);
   const [requirePrepaidOrder, setRequirePrepaidOrder] = React.useState(false);
+  const [webPrepaidGuest, setWebPrepaidGuest] = React.useState(false);
   const [pairingCode, setPairingCode] = React.useState<string | null>(null);
   const [pairingExpiresAtIso, setPairingExpiresAtIso] = React.useState<string | null>(null);
   const [needsPairing, setNeedsPairing] = React.useState(false);
   /** Kdy vyprší aktuální kód (ms) — aby poll nevolal upsert při každém intervalu. */
   const pairingExpiryMsRef = React.useRef(0);
+  /** Host na webu explicitně zvolil stůl (URL / input) — ne default „1“ z localStorage. */
+  const guestTableChosenRef = React.useRef(false);
 
   type ConfigBinding = {
     tableId: string;
@@ -423,6 +433,17 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
     setBoundRestaurantName(name);
     setTillSource(pos);
     setRequirePrepaidOrder(Boolean(binding?.requirePrepaidOrder) && pos === "dotykacka");
+    if (binding) setWebPrepaidGuest(false);
+  }, []);
+
+  const setGuestTable = React.useCallback((rawId: string, rawLabel?: string) => {
+    const tid = rawId.trim();
+    if (!tid || !/^\d+$/.test(tid)) return;
+    const lbl = (rawLabel?.trim() || defaultTableLabel(tid)).slice(0, 80);
+    guestTableChosenRef.current = true;
+    setTableId(tid);
+    setTableLabel(lbl);
+    writeLocalTable(tid, lbl);
   }, []);
 
   const applyDeviceSecret = React.useCallback((secret: string | null | undefined) => {
@@ -453,6 +474,7 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
       if (binding) {
         if (cancelled()) return;
         setNeedsPairing(false);
+        setWebPrepaidGuest(false);
         setPairingCode(null);
         setPairingExpiresAtIso(null);
         pairingExpiryMsRef.current = 0;
@@ -461,7 +483,19 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
       }
 
       if (cancelled()) return;
+
+      // Prohlížeč (ne kiosk APK): bez párovacího kódu tabletu.
+      // Menu/objednávka jen když webPrepaidGuest (platba předem) — viz Welcome/MenuBrowseClient.
+      if (!isKioskWebView()) {
+        setNeedsPairing(true);
+        setPairingCode(null);
+        setPairingExpiresAtIso(null);
+        pairingExpiryMsRef.current = 0;
+        return;
+      }
+
       setNeedsPairing(true);
+      setWebPrepaidGuest(false);
       const now = Date.now();
       const renewIfWithinMs = 3 * 60 * 1000;
       const exp = pairingExpiryMsRef.current;
@@ -517,10 +551,11 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
         const sp = new URLSearchParams(window.location.search);
         const urlTable = sp.get("table")?.trim();
         const urlTableLabel = sp.get("tl")?.trim();
-        if (urlTable) {
+        if (urlTable && /^\d+$/.test(urlTable)) {
           tid = urlTable;
           lbl = urlTableLabel || defaultTableLabel(urlTable);
           writeLocalTable(tid, lbl);
+          guestTableChosenRef.current = true;
         }
       }
 
@@ -545,6 +580,36 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
           applyRestaurantFromBinding(data.binding);
         } else {
           applyRestaurantFromBinding(null);
+          // Veřejný web: zjistit platbu předem dřív než ready (ať jde jazyk → menu).
+          if (!isKioskWebView()) {
+            try {
+              const r = await fetch("/api/public/menu-context", { cache: "no-store" });
+              const j = (await r.json()) as {
+                ok?: boolean;
+                restaurantId?: string | null;
+                requirePrepaidOrder?: boolean;
+                restaurantName?: string | null;
+                pos?: "dotykacka" | "storyous" | null;
+              };
+              if (!cancelled && r.ok && j.ok) {
+                const rid = j.restaurantId?.trim() || null;
+                if (rid) setMenuRestaurantId(rid);
+                const prepaid = Boolean(j.requirePrepaidOrder) && j.pos === "dotykacka";
+                if (prepaid) {
+                  setRequirePrepaidOrder(true);
+                  setWebPrepaidGuest(true);
+                  setTillSource("dotykacka");
+                  if (j.restaurantName?.trim()) setBoundRestaurantName(j.restaurantName.trim());
+                  if (!guestTableChosenRef.current) {
+                    setTableId("");
+                    setTableLabel("");
+                  }
+                }
+              }
+            } catch {
+              /* ignore */
+            }
+          }
         }
         if (!cancelled) {
           const apkStarted = applyServerApkUpdateNonce(data);
@@ -675,8 +740,32 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
     void (async () => {
       try {
         const r = await fetch("/api/public/menu-context", { cache: "no-store" });
-        const j = (await r.json()) as { ok?: boolean; restaurantId?: string | null };
-        if (!cancelled && r.ok && j.ok) setMenuRestaurantId(j.restaurantId ?? null);
+        const j = (await r.json()) as {
+          ok?: boolean;
+          restaurantId?: string | null;
+          requirePrepaidOrder?: boolean;
+          restaurantName?: string | null;
+          pos?: "dotykacka" | "storyous" | null;
+        };
+        if (cancelled || !r.ok || !j.ok) return;
+        const rid = j.restaurantId?.trim() || null;
+        if (rid) setMenuRestaurantId(rid);
+        const bound = Boolean(lastConfigRef.current?.binding);
+        const prepaid = Boolean(j.requirePrepaidOrder) && j.pos === "dotykacka";
+        if (!bound && !isKioskWebView() && prepaid) {
+          setRequirePrepaidOrder(true);
+          setWebPrepaidGuest(true);
+          setTillSource("dotykacka");
+          if (j.restaurantName?.trim()) setBoundRestaurantName(j.restaurantName.trim());
+          // Bez URL/`setGuestTable` nenechávat default „Stůl 1“ — host musí stůl zvolit.
+          if (!guestTableChosenRef.current) {
+            setTableId("");
+            setTableLabel("");
+          }
+        } else if (!bound && !isKioskWebView()) {
+          setWebPrepaidGuest(false);
+          setRequirePrepaidOrder(false);
+        }
       } catch {
         /* ignore */
       }
@@ -718,6 +807,8 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
       pairingCode,
       pairingExpiresAtIso,
       needsPairing,
+      webPrepaidGuest,
+      setGuestTable,
       posTableFields,
       restaurantName: boundRestaurantName,
       tillSource,
@@ -731,6 +822,8 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
       pairingCode,
       pairingExpiresAtIso,
       needsPairing,
+      webPrepaidGuest,
+      setGuestTable,
       posTableFields,
       boundRestaurantName,
       tillSource,
@@ -750,6 +843,8 @@ const POS_TABLE_FIELDS_FALLBACK: DeviceTableContextValue = {
   pairingCode: null,
   pairingExpiresAtIso: null,
   needsPairing: false,
+  webPrepaidGuest: false,
+  setGuestTable: () => {},
   restaurantName: null,
   tillSource: null,
   requirePrepaidOrder: false,

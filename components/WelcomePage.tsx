@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { KioskAnchor } from "./kiosk/KioskAnchor";
 import { KioskStaffBackButton } from "./kiosk/KioskStaffBackButton";
+import { isKioskWebView } from "../lib/kiosk/isKioskWebView";
 import { buildKioskMenuUrl, kioskNavigate } from "../lib/kiosk/nav";
 import type { WelcomeLayoutPreset } from "../lib/menu/welcomeLayoutPreset";
 import {
@@ -450,7 +451,14 @@ export function WelcomePage({
   previewStatic?: boolean;
 }) {
   const { locale, setLocale, t, availableLocales } = useLanguage();
-  const { ready, needsPairing, pairingCode, pairingExpiresAtIso, restaurantName: boundRestaurantName } = usePosTableFields();
+  const {
+    ready,
+    needsPairing,
+    webPrepaidGuest,
+    pairingCode,
+    pairingExpiresAtIso,
+    restaurantName: boundRestaurantName,
+  } = usePosTableFields();
   const [navigatingLang, setNavigatingLang] = React.useState<string | null>(null);
 
   const resolvedScreens = React.useMemo(
@@ -459,21 +467,24 @@ export function WelcomePage({
   );
   const resolvedInterval = parseWelcomeRotateIntervalSec(rotateIntervalSec);
 
+  const canEnterGuestMenu = ready && (!needsPairing || webPrepaidGuest);
+
   const onSelectLanguage = React.useCallback(
     (code: string) => {
       if (previewMode) return;
       setLocale(code);
-      if (!ready || needsPairing) return;
+      if (!canEnterGuestMenu) return;
       setNavigatingLang(code);
       kioskNavigate(buildKioskMenuUrl());
     },
-    [needsPairing, previewMode, ready, setLocale],
+    [canEnterGuestMenu, previewMode, setLocale],
   );
 
   // Important: `ready` starts false and flips after client-side init.
   // If we render the staff/login block before `ready`, it will "flash" briefly on already-paired tablets.
-  const actions =
-    previewMode || !ready || !needsPairing ? null : (
+  // Párovací dock jen na kiosk APK — prohlížeč (i bez prepaid) ho neukazuje.
+  const showKioskPairingDock = !previewMode && ready && needsPairing && !webPrepaidGuest && isKioskWebView();
+  const actions = !showKioskPairingDock ? null : (
       <div className="welcomeKioskPairingDock" role="region" aria-label="Akce">
         <div className="welcomeKioskPairingCard">
           <p className="welcomeKioskPairingTitle">Personál</p>

@@ -139,7 +139,7 @@ Platba kartou na tabletu. Záložka je jen u provozovny s Dotykačkou (u Storyou
 
 **Zapnout XPay / Vypnout XPay** — vypnutí schová platbu kartou na tabletu. Stav **aktivní** = host může platit. **nenapojeno** = chybí klíč. **Obnovit stav** jen znovu načte tuto stránku.
 
-**Platba předem** — volitelný režim jen u Dotykačky + aktivního XPay. Host nejdřív zaplatí kartou (QR na tabletu, platba na telefonu), teprve po úspěšné platbě jde objednávka do pokladny a kuchyně. Bez zaplacení se v Dotykačce nic neobjeví. Spropitné u checkoutu je povolené; hotovost na tabletu ne — **přivolání obsluhy** zůstává. Další kola objednávek zůstávají prepaid, dokud režim v adminu nevypnete. Když po kartě pokladna neodpoví, Tableflow zkouší znovu a zapíše chybu do auditu (automatický refund není). Nezaplacený QR Tableflow po ~5 minutách zruší (špička); platební odkaz u Nexi má stejné TTL jako běžná platba stolu (hodiny), ať stránka nehlásí „expired“. Vypnutí = klasický tok (objednávka hned, platba později).
+**Platba předem** — volitelný režim jen u Dotykačky + aktivního XPay. Host nejdřív zaplatí kartou (na **tabletu** QR → platba na telefonu; na **veřejném webu** přímo platební stránka), teprve po úspěšné platbě jde objednávka do pokladny a kuchyně. Bez zaplacení se v Dotykačce nic neobjeví. Na webu host zadá číslo stolu (nebo otevře odkaz s `?table=`). Spropitné u checkoutu je povolené; hotovost ne — **přivolání obsluhy** zůstává. Další kola objednávek zůstávají prepaid, dokud režim v adminu nevypnete. Když po kartě pokladna neodpoví, Tableflow zkouší znovu a zapíše chybu do auditu (automatický refund není). Nezaplacený QR / webová platba Tableflow po ~5 minutách zruší (špička); platební odkaz u Nexi má stejné TTL jako běžná platba stolu (hodiny), ať stránka nehlásí „expired“. Vypnutí = klasický tok (objednávka hned, platba později).
 
 Sandbox z veřejné dokumentace Nexi je v eurech: Tableflow otevře platební stránku v eurech (částka z účtu se přepočte) a účet v Dotykačce uzavře v Kč. Ostrý český klíč z Dotypay ukáže stejnou stránku v korunách. Klíč do produkce nedávejte, dokud nemáte jít naostro.
 
@@ -175,7 +175,7 @@ Jen **změna vlastního hesla**: staré → nové (min. 8 znaků, dvakrát) → 
 
 ## Veřejné menu ↗
 
-Odkaz vlevo. Menu v prohlížeči, jak ho vidí host (bez tabletu). Hodí se na kontrolu fotek a překladů. Objednávka odsud nejde na konkrétní stůl.
+Odkaz vlevo. Menu v prohlížeči, jak ho vidí host (bez tabletu). Hodí se na kontrolu fotek a překladů. Objednávka z náhledu adminu na stůl nejde. Když je u provozovny zapnutá **platba předem**, host může na veřejném webu (úvod → jazyk → menu) zadat stůl, zaplatit kartou a teprve potom jde objednávka do Dotykačky.
 
 ---
 

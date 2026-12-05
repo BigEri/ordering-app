@@ -13,7 +13,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: "Invalid JSON" }, { status: 400 });
   }
 
-  const trust = await assertKioskPosRequest(req, body);
+  const trust = await assertKioskPosRequest(req, body, { allowPublicPrepaidRestaurant: true });
   if (!trust.ok) {
     return NextResponse.json({ ok: false, error: trust.error }, { status: trust.status });
   }

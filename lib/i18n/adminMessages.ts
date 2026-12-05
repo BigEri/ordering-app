@@ -569,7 +569,7 @@ export const ADMIN_MESSAGES: Record<AdminLocale, Record<string, string>> = {
   "admin.xpay.toggleFailed": "Změna stavu selhala.",
   "admin.xpay.prepaidTitle": "Platba předem",
   "admin.xpay.prepaidIntro":
-    "Když je zapnuto, host nejdřív zaplatí kartou (QR na tabletu) a teprve po úspěšné platbě jde objednávka do Dotykačky. Bez zaplacení kuchyně nic nevidí. Další kola objednávek zůstávají prepaid, dokud režim nevypnete. Spropitné u checkoutu je povolené; hotovost na tabletu ne — přivolání obsluhy zůstává.",
+    "Když je zapnuto, host nejdřív zaplatí kartou (QR na tabletu, na veřejném webu platební stránka) a teprve po úspěšné platbě jde objednávka do Dotykačky. Bez zaplacení kuchyně nic nevidí. Další kola objednávek zůstávají prepaid, dokud režim nevypnete. Spropitné u checkoutu je povolené; hotovost ne — přivolání obsluhy zůstává.",
   "admin.xpay.prepaidEnable": "Zapnout platbu předem",
   "admin.xpay.prepaidDisable": "Vypnout platbu předem",
   "admin.xpay.prepaidOn": "zapnuto — objednávka do pokladny až po kartě",
@@ -1309,7 +1309,7 @@ export const ADMIN_MESSAGES: Record<AdminLocale, Record<string, string>> = {
   "admin.xpay.toggleFailed": "Could not change status.",
   "admin.xpay.prepaidTitle": "Pay in advance",
   "admin.xpay.prepaidIntro":
-    "When enabled, the guest pays by card first (QR on the tablet) and only then is the order sent to Dotykačka. Kitchen sees nothing until payment succeeds. Further rounds stay prepaid until you turn this off. Tips are allowed at checkout; cash on the tablet is not — calling staff remains available.",
+    "When enabled, the guest pays by card first (QR on the tablet, or the payment page on the public website) and only then is the order sent to Dotykačka. Kitchen sees nothing until payment succeeds. Further rounds stay prepaid until you turn this off. Tips are allowed at checkout; cash is not — calling staff remains available.",
   "admin.xpay.prepaidEnable": "Enable pay in advance",
   "admin.xpay.prepaidDisable": "Disable pay in advance",
   "admin.xpay.prepaidOn": "on — order reaches the till only after card payment",

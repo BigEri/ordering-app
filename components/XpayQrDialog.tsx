@@ -10,6 +10,7 @@ import {
 } from "../lib/client/kioskSplitPay";
 import { requestTableBillSyncBurst } from "../lib/client/tableBillSync";
 import { clearTableBillSession } from "../lib/client/tableBillSession";
+import { shouldUseWebPrepaidRedirect } from "../lib/client/webPrepaidSession";
 import { buildKioskWelcomeUrl } from "../lib/kiosk/nav";
 import { postPosJsonData } from "../lib/pos/postPosJson";
 import { formatSandboxEurFromTillMajor } from "../lib/xpay/sandboxEur";
@@ -107,6 +108,7 @@ export function XpayQrDialog({
   const onPrepaidFulfilledRef = React.useRef(onPrepaidFulfilled);
   onPrepaidFulfilledRef.current = onPrepaidFulfilled;
   const isPrepaid = Boolean(payment.prepaid);
+  const webPay = isPrepaid && shouldUseWebPrepaidRedirect();
   const clearOrdersRef = React.useRef(clearOrders);
   clearOrdersRef.current = clearOrders;
   const syncBillRef = React.useRef(syncTableBillFromDotykacka);
@@ -385,30 +387,55 @@ export function XpayQrDialog({
             <header className="modalCard__header">
               <div className="modalCard__headerCol" style={{ gap: 2 }}>
                 <strong className="modalTitle">{t("bill.xpay.title")}</strong>
-                <span className="textMuted2">{t("bill.xpay.subtitle")}</span>
+                <span className="textMuted2">
+                  {webPay ? t("bill.xpay.subtitleWeb") : t("bill.xpay.subtitle")}
+                </span>
               </div>
               <button type="button" className="chip" onClick={() => void dismiss()} style={{ cursor: "pointer" }}>
                 {t("bill.modal.close")}
               </button>
             </header>
-            {current.qrDataUrl ? (
-              <img src={current.qrDataUrl} alt={t("bill.xpay.title")} className="xpayQrImg" width={280} height={280} />
+            {webPay ? (
+              <div style={{ display: "grid", gap: 12, justifyItems: "center", padding: "8px 0 4px" }}>
+                <p className="xpayQrAmount" style={{ margin: 0 }}>
+                  {formatCzk(current.amountCzk)}
+                </p>
+                <a
+                  href={current.payUrl}
+                  className="btnPrimary"
+                  style={{ textDecoration: "none", display: "inline-flex", justifyContent: "center" }}
+                >
+                  {t("bill.xpay.openPay")}
+                </a>
+                <p className="textMuted" style={{ margin: 0, textAlign: "center", fontSize: 13 }}>
+                  {t("bill.xpay.webWaitHint")}
+                </p>
+              </div>
             ) : (
-              <p className="textMuted">{t("bill.xpay.loading")}</p>
+              <>
+                {current.qrDataUrl ? (
+                  <img src={current.qrDataUrl} alt={t("bill.xpay.title")} className="xpayQrImg" width={280} height={280} />
+                ) : (
+                  <p className="textMuted">{t("bill.xpay.loading")}</p>
+                )}
+                <p className="xpayQrAmount">{formatCzk(current.amountCzk)}</p>
+                {current.nexiSandbox ? (
+                  <p className="textMuted2" style={{ margin: "0 0 8px", textAlign: "center" }}>
+                    {t("bill.xpay.nexiSandboxAmount").replace(
+                      "{{eur}}",
+                      formatSandboxEurFromTillMajor(current.amountCzk),
+                    )}
+                  </p>
+                ) : null}
+                <p className="textMuted" style={{ margin: 0, textAlign: "center" }}>
+                  {current.demoSandbox
+                    ? t("bill.xpay.sandboxHint")
+                    : current.nexiSandbox
+                      ? t("bill.xpay.nexiSandboxHint")
+                      : t("bill.xpay.hint")}
+                </p>
+              </>
             )}
-            <p className="xpayQrAmount">{formatCzk(current.amountCzk)}</p>
-            {current.nexiSandbox ? (
-              <p className="textMuted2" style={{ margin: "0 0 8px", textAlign: "center" }}>
-                {t("bill.xpay.nexiSandboxAmount").replace("{{eur}}", formatSandboxEurFromTillMajor(current.amountCzk))}
-              </p>
-            ) : null}
-            <p className="textMuted" style={{ margin: 0, textAlign: "center" }}>
-              {current.demoSandbox
-                ? t("bill.xpay.sandboxHint")
-                : current.nexiSandbox
-                  ? t("bill.xpay.nexiSandboxHint")
-                  : t("bill.xpay.hint")}
-            </p>
           </>
         )}
       </div>

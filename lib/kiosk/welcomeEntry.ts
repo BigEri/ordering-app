@@ -61,8 +61,26 @@ export function buildKioskMenuUrl(): string {
   if (id) sp.set("deviceId", id);
 
   if (typeof window !== "undefined") {
-    const rid = new URLSearchParams(window.location.search).get("rid")?.trim();
+    const cur = new URLSearchParams(window.location.search);
+    const rid = cur.get("rid")?.trim();
     if (rid) sp.set("rid", rid);
+    const table = cur.get("table")?.trim();
+    if (table && /^\d+$/.test(table)) {
+      sp.set("table", table);
+      const tl = cur.get("tl")?.trim();
+      if (tl) sp.set("tl", tl);
+    } else {
+      try {
+        const tid = window.localStorage.getItem("kiosk.tableId")?.trim();
+        const lbl = window.localStorage.getItem("kiosk.tableLabel")?.trim();
+        if (tid && /^\d+$/.test(tid)) {
+          sp.set("table", tid);
+          if (lbl) sp.set("tl", lbl);
+        }
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   return `/menu?${sp.toString()}`;

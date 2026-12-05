@@ -1,12 +1,23 @@
 import { DEVICE_SECRET_HEADER, verifyDeviceSecret } from "../server/deviceSecret";
 import { getKioskDeviceBinding } from "../server/kioskDeviceBindings";
+import { resolvePublicMenuRestaurantIdFromRequestUrl } from "../server/publicMenuRestaurantResolve";
+import { isRequirePrepaidOrderEnabled } from "../server/restaurantXpay";
 import { checkRateLimit } from "../server/rateLimit";
 import { resolvePosTrustFromPayload } from "../pos/resolvePosTrustFromPayload";
 import { sanitizePosPayloadForServer } from "../pos/forwardPos";
 
+export type AssertKioskPosOptions = {
+  /**
+   * Veřejný web (nepárovaný prohlížeč): když klasický device trust selže,
+   * povol provozovnu z public menu kontextu — jen pokud je tam zapnutá platba předem.
+   */
+  allowPublicPrepaidRestaurant?: boolean;
+};
+
 export async function assertKioskPosRequest(
   req: Request,
   body: unknown,
+  opts?: AssertKioskPosOptions,
 ): Promise<
   | { ok: true; restaurantId: string; deviceId: string; sanitized: Record<string, unknown> }
   | { ok: false; status: number; error: string }
@@ -30,12 +41,30 @@ export async function assertKioskPosRequest(
   }
 
   const posTrust = await resolvePosTrustFromPayload(sanitized);
-  if (!posTrust.ok) return { ok: false, status: posTrust.status, error: posTrust.error };
+  if (posTrust.ok) {
+    return {
+      ok: true,
+      restaurantId: posTrust.restaurantId,
+      deviceId,
+      sanitized: { ...sanitized, restaurantId: posTrust.restaurantId },
+    };
+  }
 
-  return {
-    ok: true,
-    restaurantId: posTrust.restaurantId,
-    deviceId,
-    sanitized: { ...sanitized, restaurantId: posTrust.restaurantId },
-  };
+  if (opts?.allowPublicPrepaidRestaurant) {
+    const publicRid = (await resolvePublicMenuRestaurantIdFromRequestUrl(req))?.trim() || "";
+    if (publicRid && (await isRequirePrepaidOrderEnabled(publicRid))) {
+      const clientRid = typeof sanitized.restaurantId === "string" ? sanitized.restaurantId.trim() : "";
+      if (clientRid && clientRid !== publicRid) {
+        return { ok: false, status: 403, error: "Restaurant mismatch" };
+      }
+      return {
+        ok: true,
+        restaurantId: publicRid,
+        deviceId,
+        sanitized: { ...sanitized, restaurantId: publicRid },
+      };
+    }
+  }
+
+  return { ok: false, status: posTrust.status, error: posTrust.error };
 }
