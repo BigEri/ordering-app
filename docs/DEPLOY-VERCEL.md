@@ -120,10 +120,52 @@ Tím se na Vercelu vygeneruje Prisma Client před `next build`.
 
 ---
 
+## Staging (test před produkcí)
+
+Cíl: testovat změny **bez** zásahu do živé DB a bez ostrých klientských Dotykaček. Produkce (`main` → `app.tableflow.cz`) se nemění.
+
+| Vrstva | Staging | Production |
+|--------|---------|------------|
+| Git | větev **`staging`** | `main` |
+| Vercel | Preview deploy + **stabilní alias** větve `staging` | Production |
+| Neon | **čistá** DB (seed) — **nikdy** klon/live data | produkční DB |
+| XPay | sandbox / Nexi test klíč u staging provozovny | ostrý CZK klíč u živé venue |
+| Dotykačka | Erikův stávající cloud (test) | vlastní cloud živé venue |
+| Tablet | jeden přístroj: Admin → **Nastavení URL** přepnout staging alias ↔ `https://app.tableflow.cz` | výchozí APK URL |
+
+### Vercel Preview env (jen Preview — Production neměnit)
+
+Nastavte **Environment = Preview** (případně jen pro větev `staging`, pokud to UI dovolí):
+
+| Proměnná | Poznámka |
+|----------|----------|
+| `DATABASE_URL` | pooled URL **staging** Neon DB |
+| `DIRECT_URL` nebo `DATABASE_URL_UNPOOLED` | direct URL stejné staging DB (migrace) |
+| `APP_AUTH_SECRET` | **nový** náhodný řetězec (ne z produkce) |
+| `BOOTSTRAP_TOKEN` | náhodný token (setup / bootstrap) |
+| `DOTYKACKA_TOKEN_ENCRYPTION_KEY` | 64 hex znaků (nový klíč pro staging) |
+| `NEXT_PUBLIC_APP_URL` | HTTPS alias Preview větve `staging` (po prvním deployi doplňte a Redeploy) |
+| `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | `staging` |
+| `PUBLIC_RESTAURANT_ID` | UUID seednuté staging provozovny |
+| `S3_*` | sdílený R2 s produkcí je OK |
+
+**Hard rule:** Preview `DATABASE_URL` **nesmí** být produkční connection string. Build spouští `prisma migrate deploy` — sdílená DB = zásah do live.
+
+### Po deployi větve `staging`
+
+1. Otevřete Preview alias → `/admin` (nebo `/setup` pokud DB ještě nemá admina).
+2. Dotykačka: v adminu provozovny **Připojit** (OAuth) — redirect musí sedět na staging `NEXT_PUBLIC_APP_URL`.
+3. XPay: u staging provozovny **Prostředí = sandbox** + Nexi test klíč.
+4. Smoke: menu v prohlížeči; volitelně tablet s URL staging alias; pak tablet zpět na `app.tableflow.cz`.
+
+Custom doména `staging.tableflow.cz` je později volitelná.
+
+---
+
 ## Tablety (Android)
 
 V APK je výchozí **`base_url`** = `https://app.tableflow.cz` (stejně jako `NEXT_PUBLIC_APP_URL`). Staré adresy `*.vercel.app` se při startu APK automaticky přepíší.
 
-Bez nové APK: na tabletu v režimu Admin podržte obrazovku → **Nastavení URL** → `https://app.tableflow.cz`.
+Bez nové APK: na tabletu v režimu Admin podržte obrazovku → **Nastavení URL** → `https://app.tableflow.cz` (produkce) nebo Preview alias větve `staging` (test).
 
 **Nahrávání fotek v adminu:** výběr souboru musí v nativní vrstvě WebView obsloužit `WebChromeClient.onShowFileChooser` (jinak tlačítko „Vybrat soubor“ v prohlížeči v APK nic neudělá — v Chrome na PC to funguje). Alternativa bez úpravy APK: vložit **URL obrázku** (HTTPS) místo uploadu ze zařízení.
