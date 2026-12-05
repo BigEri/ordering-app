@@ -1300,6 +1300,20 @@ h1, h2, h3 {
   object-position: center 40%;
 }
 
+.land-hero__media--ui {
+  background: var(--dark);
+}
+
+.land-hero__media--ui img {
+  object-fit: contain;
+  object-position: center;
+}
+
+.land-hero__lead strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
 .land-intro {
   width: min(1100px, calc(100% - 2rem));
   margin: 0 auto;
@@ -1374,6 +1388,18 @@ h1, h2, h3 {
 }
 
 .land-compare__inner li + li { margin-top: 0.35rem; }
+
+.land-compare__points {
+  margin: 0;
+  padding-left: 1.25rem;
+  font-family: var(--serif);
+  font-size: clamp(1.25rem, 2.4vw, 1.65rem);
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--ink);
+}
+
+.land-compare__points li + li { margin-top: 0.85rem; }
 
 .land-compare__photo {
   margin: 0;
