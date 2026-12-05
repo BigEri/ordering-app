@@ -398,7 +398,7 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
   const [menuRestaurantId, setMenuRestaurantId] = React.useState<string | null>(null);
   const [boundRestaurantName, setBoundRestaurantName] = React.useState<string | null>(null);
   const [tillSource, setTillSource] = React.useState<"dotykacka" | "storyous" | null>(null);
-  const [requirePrepaidOrder, setRequirePrepaidOrder] = React.useState(false);
+  const [requirePrepaidOrder, setRequirePrepaidOrder] = React.useState(process.env.NEXT_PUBLIC_FORCE_PREPAID_CART === "1");
   const [pairingCode, setPairingCode] = React.useState<string | null>(null);
   const [pairingExpiresAtIso, setPairingExpiresAtIso] = React.useState<string | null>(null);
   const [needsPairing, setNeedsPairing] = React.useState(false);
@@ -422,7 +422,11 @@ export function DeviceTableProvider({ children }: { children: React.ReactNode })
     setMenuRestaurantId(rid);
     setBoundRestaurantName(name);
     setTillSource(pos);
-    setRequirePrepaidOrder(Boolean(binding?.requirePrepaidOrder) && pos === "dotykacka");
+    setRequirePrepaidOrder(
+      process.env.NEXT_PUBLIC_FORCE_PREPAID_CART === "1"
+        ? true
+        : Boolean(binding?.requirePrepaidOrder) && pos === "dotykacka",
+    );
   }, []);
 
   const applyDeviceSecret = React.useCallback((secret: string | null | undefined) => {

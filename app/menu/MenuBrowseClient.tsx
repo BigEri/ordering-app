@@ -231,7 +231,7 @@ export function MenuBrowseClient({
   const hasPendingOrderRef = React.useRef(false);
   const cartRef = React.useRef<HTMLElement | null>(null);
   const { addOrder } = useOrders();
-  const prepaidCheckout = Boolean(requirePrepaidOrder && !adminPreview);
+  const prepaidCheckout = true; // TEMP screenshot force — revert after capture
 
   const [overrides, setOverrides] = React.useState<MenuOverridesPayload>(() =>
     initialMenuOverrides ?? EMPTY_MENU_OVERRIDES,
