@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 
-import { parseTableOpenBillFromPosListData } from "./tableOpenBill";
+import { isUnconfirmedDotykackaOrderList, parseTableOpenBillFromPosListData } from "./tableOpenBill";
+
+describe("isUnconfirmedDotykackaOrderList", () => {
+  it("treats a blank reply as not a closed bill", () => {
+    expect(isUnconfirmedDotykackaOrderList("")).toBe(true);
+    expect(isUnconfirmedDotykackaOrderList("{}")).toBe(true);
+    expect(isUnconfirmedDotykackaOrderList('{"code":0}')).toBe(true);
+  });
+
+  it("treats an orders array as a confirmed list, including an empty one after payment", () => {
+    expect(isUnconfirmedDotykackaOrderList('{"code":0,"orders":[]}')).toBe(false);
+  });
+});
 
 describe("parseTableOpenBillFromPosListData", () => {
   it("returns empty for invalid payload", () => {

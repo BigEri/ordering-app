@@ -55,6 +55,11 @@ export type LiveBoardTableRow = {
   displayTotalCzk: number;
   prepaid: LiveBoardPrepaidInfo | null;
   billError: string | null;
+  /**
+   * false = pokladna seznam účtů nepotvrdila (prázdná odpověď).
+   * Položky z posledního potvrzeného čtení mají zůstat až do zavření účtu.
+   */
+  billConfirmed: boolean;
 };
 
 export type LiveOrdersBoardSnapshot = {
@@ -140,62 +145,94 @@ async function loadPrepaidByDevice(restaurantId: string): Promise<Map<string, {
   return byDevice;
 }
 
+const CONFIRMED_BILL_HOLD_MS = 12 * 60 * 60 * 1000;
+const lastConfirmedBillByTable = new Map<string, { at: number; bill: TableOpenBillSnapshot }>();
+
+function confirmedBillKey(restaurantId: string, tableId: string): string {
+  return `${restaurantId}:${tableId}`;
+}
+
+function rememberConfirmedBill(restaurantId: string, tableId: string, bill: TableOpenBillSnapshot): void {
+  lastConfirmedBillByTable.set(confirmedBillKey(restaurantId, tableId), { at: Date.now(), bill });
+}
+
+function recallConfirmedBill(restaurantId: string, tableId: string): TableOpenBillSnapshot | null {
+  const hit = lastConfirmedBillByTable.get(confirmedBillKey(restaurantId, tableId));
+  if (!hit) return null;
+  if (Date.now() - hit.at > CONFIRMED_BILL_HOLD_MS) {
+    lastConfirmedBillByTable.delete(confirmedBillKey(restaurantId, tableId));
+    return null;
+  }
+  return hit.bill;
+}
+
 async function fetchTillBillForTable(
   source: "dotykacka" | "storyous",
   restaurantId: string,
   tableId: string,
-): Promise<{ bill: TableOpenBillSnapshot; checkIds: string[]; configured: boolean; error: string | null }> {
+): Promise<{ bill: TableOpenBillSnapshot; checkIds: string[]; configured: boolean; error: string | null; confirmed: boolean }> {
   const tid = tableId.trim();
   if (!tid) {
-    return { bill: emptyBill(), checkIds: [], configured: true, error: null };
+    return { bill: emptyBill(), checkIds: [], configured: true, error: null, confirmed: true };
   }
 
   if (source === "storyous") {
     const cfg = await getStoryousConfig(restaurantId);
     if (!cfg) {
-      return { bill: emptyBill(), checkIds: [], configured: false, error: null };
+      return { bill: emptyBill(), checkIds: [], configured: false, error: null, confirmed: true };
     }
     const checks = await loadStoryousDeskChecks(cfg, tid);
     if (!checks.ok) {
-      return { bill: emptyBill(), checkIds: [], configured: true, error: checks.error };
+      const held = recallConfirmedBill(restaurantId, tid);
+      if (held) return { bill: held, checkIds: [], configured: true, error: null, confirmed: false };
+      return { bill: emptyBill(), checkIds: [], configured: true, error: checks.error, confirmed: false };
     }
     const desk = storyousDeskBillFromChecks(checks.checks);
+    const bill = {
+      open: desk.open,
+      lines: desk.lines,
+      totalCzk: desk.totalCzk,
+      orderIds: [] as number[],
+    };
+    rememberConfirmedBill(restaurantId, tid, bill);
     return {
-      bill: {
-        open: desk.open,
-        lines: desk.lines,
-        totalCzk: desk.totalCzk,
-        orderIds: [],
-      },
+      bill,
       checkIds: desk.checkIds,
       configured: true,
       error: null,
+      confirmed: true,
     };
   }
 
   const cfg = await getDotykackaConfig(restaurantId);
   if (!cfg) {
-    return { bill: emptyBill(), checkIds: [], configured: false, error: null };
+    return { bill: emptyBill(), checkIds: [], configured: false, error: null, confirmed: true };
   }
   const tableNum = Number.parseInt(tid, 10);
   if (!Number.isFinite(tableNum)) {
-    return { bill: emptyBill(), checkIds: [], configured: true, error: "Neplatné ID stolu" };
+    return { bill: emptyBill(), checkIds: [], configured: true, error: "Neplatné ID stolu", confirmed: true };
   }
   try {
     const accessToken = await getDotykackaAccessTokenForCloud(cfg);
     const fetched = await fetchTableOpenBillFromDotykacka(cfg, accessToken, tableNum);
     if (!fetched.ok) {
-      return { bill: emptyBill(), checkIds: [], configured: true, error: fetched.error };
+      const held = recallConfirmedBill(restaurantId, tid);
+      if (held) return { bill: held, checkIds: [], configured: true, error: null, confirmed: false };
+      return { bill: emptyBill(), checkIds: [], configured: true, error: fetched.error, confirmed: false };
     }
+    rememberConfirmedBill(restaurantId, tid, fetched.bill);
     return {
       bill: fetched.bill,
       checkIds: [],
       configured: fetched.configured,
       error: null,
+      confirmed: true,
     };
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Dotykačka order/list selhalo";
-    return { bill: emptyBill(), checkIds: [], configured: true, error: msg };
+    const held = recallConfirmedBill(restaurantId, tid);
+    if (held) return { bill: held, checkIds: [], configured: true, error: null, confirmed: false };
+    return { bill: emptyBill(), checkIds: [], configured: true, error: msg, confirmed: false };
   }
 }
 
@@ -233,6 +270,7 @@ export async function buildLiveOrdersBoard(restaurantId: string): Promise<LiveOr
         displayTotalCzk: prepaidByDevice.get(d.deviceId)?.info.totalCzk ?? 0,
         prepaid: prepaidByDevice.get(d.deviceId)?.info ?? null,
         billError: null,
+        billConfirmed: true,
       })),
     };
   }
@@ -241,7 +279,7 @@ export async function buildLiveOrdersBoard(restaurantId: string): Promise<LiveOr
   const uniqueTableIds = [...new Set(devices.map((d) => d.tableId.trim()).filter(Boolean))];
   const billByTable = new Map<
     string,
-    { bill: TableOpenBillSnapshot; checkIds: string[]; configured: boolean; error: string | null }
+    { bill: TableOpenBillSnapshot; checkIds: string[]; configured: boolean; error: string | null; confirmed: boolean }
   >();
 
   // Bound concurrency — many tablets, few unique tables typically.
@@ -284,6 +322,7 @@ export async function buildLiveOrdersBoard(restaurantId: string): Promise<LiveOr
       displayTotalCzk,
       prepaid: prepaid?.info ?? null,
       billError: till?.error ?? null,
+      billConfirmed: till?.confirmed ?? false,
     };
   });
 

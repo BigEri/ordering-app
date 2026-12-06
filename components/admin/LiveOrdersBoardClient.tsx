@@ -5,6 +5,7 @@ import * as React from "react";
 import {
   aggregateLiveBoardLinesByName,
   formatLiveBoardQtyLine,
+  retainTillLinesUntilConfirmed,
 } from "../../lib/admin/liveOrdersBoardFormat";
 import { localeTag } from "../../lib/i18n/messages";
 import { useAdminLanguage } from "./AdminLanguageProvider";
@@ -43,6 +44,7 @@ type LiveBoardTableRow = {
   displayTotalCzk: number;
   prepaid: LiveBoardPrepaidInfo | null;
   billError: string | null;
+  billConfirmed?: boolean;
 };
 
 type BoardPayload =
@@ -89,6 +91,9 @@ export function LiveOrdersBoardClient({
   const [polledAtIso, setPolledAtIso] = React.useState<string | null>(null);
   const [loadErr, setLoadErr] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(true);
+  const confirmedRowsRef = React.useRef(
+    new Map<string, LiveBoardTableRow & { billConfirmed: boolean }>(),
+  );
 
   const load = React.useCallback(async () => {
     if (!rid) return;
@@ -102,7 +107,13 @@ export function LiveOrdersBoardClient({
         return;
       }
       setLoadErr(null);
-      setTables(j.tables);
+      const kept = j.tables.map((row) => {
+        const next = { ...row, billConfirmed: row.billConfirmed !== false };
+        const merged = retainTillLinesUntilConfirmed(confirmedRowsRef.current.get(row.deviceId), next);
+        if (merged.billConfirmed) confirmedRowsRef.current.set(row.deviceId, merged);
+        return merged;
+      });
+      setTables(kept);
       setConfigured(j.configured);
       setSource(j.source);
       setPolledAtIso(j.polledAtIso);

@@ -10,6 +10,42 @@ export function formatLiveBoardQtyLine(line: {
   return `${qty}${line.name}${detail}`;
 }
 
+type HoldLine = {
+  name: string;
+  detail?: string;
+  qty: number;
+  unitPriceCzk: number;
+  source: "till" | "prepaid";
+};
+
+/**
+ * Prázdná odpověď pokladny nemá smazat položky. Držíme poslední potvrzený účet,
+ * dokud Dotykačka nepošle seznam (včetně prázdného po zaplacení).
+ */
+export function retainTillLinesUntilConfirmed<T extends {
+  billConfirmed: boolean;
+  tillOpen: boolean;
+  tillTotalCzk: number;
+  lines: HoldLine[];
+  displayTotalCzk: number;
+  prepaid: { totalCzk: number } | null;
+  billError: string | null;
+}>(previous: T | undefined, next: T): T {
+  if (next.billConfirmed || !previous) return next;
+  const prevTill = previous.lines.filter((line) => line.source === "till");
+  if (prevTill.length === 0 && !previous.tillOpen) return next;
+  const prepaidLines = next.lines.filter((line) => line.source === "prepaid");
+  const prepaidTotal = next.prepaid?.totalCzk ?? 0;
+  return {
+    ...next,
+    tillOpen: previous.tillOpen,
+    tillTotalCzk: previous.tillTotalCzk,
+    lines: [...prevTill, ...prepaidLines],
+    displayTotalCzk: previous.tillTotalCzk + prepaidTotal,
+    billError: null,
+  };
+}
+
 /** Seskupí stejné názvy (till) do součých qty — pro kompaktní zobrazení. */
 export function aggregateLiveBoardLinesByName(
   lines: Array<{ name: string; detail?: string; qty: number; unitPriceCzk: number; source: "till" | "prepaid" }>,

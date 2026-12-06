@@ -276,7 +276,20 @@ export function parseTableOpenBillFromPosListData(data: unknown): TableOpenBillS
 export type FetchTableOpenBillResult =
   | { ok: true; configured: true; bill: TableOpenBillSnapshot }
   | { ok: true; configured: false; bill: TableOpenBillSnapshot }
-  | { ok: false; error: string; httpStatus?: number };
+  | { ok: false; error: string; httpStatus?: number; unconfirmed?: boolean };
+
+/** Prázdné tělo nebo JSON bez `orders` není zavřený účet — Dotykačka ho tak vrací, i když účet dál běží. */
+export function isUnconfirmedDotykackaOrderList(text: string): boolean {
+  const trimmed = text.trim();
+  if (trimmed === "" || trimmed === "{}") return true;
+  try {
+    const json = JSON.parse(trimmed) as unknown;
+    if (!json || typeof json !== "object" || Array.isArray(json)) return true;
+    return !Array.isArray((json as { orders?: unknown }).orders);
+  } catch {
+    return true;
+  }
+}
 
 const billFetchCache = new Map<string, { at: number; result: FetchTableOpenBillResult }>();
 const BILL_FETCH_COOLDOWN_MS = 8_000;
@@ -316,21 +329,28 @@ async function fetchTableOpenBillFromDotykackaUncached(
   if (!res.ok) {
     return {
       ok: false,
+      unconfirmed: true,
       httpStatus: res.status,
       error: `Dotykačka order/list ${res.status}: ${text.slice(0, 300)}`,
     };
   }
 
   let json: unknown = null;
-  try {
-    json = text ? (JSON.parse(text) as unknown) : null;
-  } catch {
-    return { ok: false, error: "Dotykačka order/list: invalid JSON" };
+  if (text.trim()) {
+    try {
+      json = JSON.parse(text) as unknown;
+    } catch {
+      return { ok: false, unconfirmed: true, error: "Dotykačka order/list: invalid JSON" };
+    }
   }
 
   const code = parseDotykackaPosActionCode(json);
   if (code !== undefined && code !== 0) {
-    return { ok: false, error: `Dotykačka order/list: code ${code}` };
+    return { ok: false, unconfirmed: true, error: `Dotykačka order/list: code ${code}` };
+  }
+
+  if (isUnconfirmedDotykackaOrderList(text)) {
+    return { ok: false, unconfirmed: true, error: "Dotykačka order/list: prázdná odpověď" };
   }
 
   return {
