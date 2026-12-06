@@ -1252,6 +1252,62 @@ h1, h2, h3 {
   .close__photo { min-height: 16rem; }
 }
 
+/* Landing color bands — same splits as homepage (hero warm / walk deep / hardware dark) */
+.land-band {
+  width: 100%;
+  margin: 0;
+  padding-block: clamp(2.5rem, 6vw, 4.5rem);
+}
+
+.land-band--warm { background: #cfc8ba; }
+
+.land-band--deep { background: var(--paper-deep); }
+
+.land-band--dark {
+  background: var(--dark);
+  color: var(--on-dark);
+}
+
+.land-band > .land-hero,
+.land-band > .land-compare,
+.land-band > .land-related {
+  margin-block: 0;
+  padding-block: 0;
+}
+
+.land-band.voices {
+  width: 100%;
+  margin: 0;
+  padding-block: clamp(4rem, 8vw, 7rem);
+}
+
+.land-band.voices > h2,
+.land-band.voices > .voices__grid {
+  width: min(1100px, calc(100% - 2rem));
+  margin-inline: auto;
+}
+
+.land-band.voices article {
+  padding-left: 0.85rem;
+  border-left: 2px solid var(--accent);
+}
+
+.land-band.voices h3 {
+  color: var(--ink);
+}
+
+.land-band--dark .land-compare {
+  margin-bottom: 0;
+}
+
+.land-band--dark .land-compare__points {
+  color: var(--on-dark);
+}
+
+.land-band--dark .land-compare__points li {
+  border-top-color: #b0893e;
+}
+
 /* Landing: objednávkový systém */
 .land-hero {
   width: min(1100px, calc(100% - 2rem));
@@ -1391,12 +1447,18 @@ h1, h2, h3 {
 
 .land-compare__points {
   margin: 0;
-  padding-left: 1.25rem;
+  padding: 0;
+  list-style: none;
   font-family: var(--serif);
   font-size: clamp(1.25rem, 2.4vw, 1.65rem);
   font-weight: 700;
   line-height: 1.4;
   color: var(--ink);
+}
+
+.land-compare__points li {
+  padding-top: 0.65rem;
+  border-top: 2px solid var(--accent);
 }
 
 .land-compare__points li + li { margin-top: 0.85rem; }
