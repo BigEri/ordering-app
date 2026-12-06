@@ -4,6 +4,7 @@ import { PrismaClient } from "@prisma/client";
 
 import { requireDatabaseUrl } from "./dbConfig";
 import { isEngineNotConnectedError } from "./prismaKnownError";
+import { applyServerlessPoolParams } from "./prismaPool";
 import { retryOnTransientConnection } from "./prismaTransient";
 
 declare global {
@@ -13,12 +14,9 @@ declare global {
   var __prismaReconnect: ((error?: unknown) => Promise<void>) | undefined;
 }
 
-/** Na Vercelu omezíme pool na instanci — jinak Neon rychle dojde connection limit. */
+/** Na Vercelu držíme malý pool na instanci, ale ne jedno spojení — to blokuje odeslání do Dotykačky. */
 function serverlessDatabaseUrl(raw: string): string {
-  if (process.env.VERCEL !== "1") return raw;
-  if (/[?&]connection_limit=/.test(raw)) return raw;
-  const sep = raw.includes("?") ? "&" : "?";
-  return `${raw}${sep}connection_limit=1&pool_timeout=20`;
+  return applyServerlessPoolParams(raw, process.env.VERCEL === "1");
 }
 
 let reconnecting: Promise<void> | null = null;

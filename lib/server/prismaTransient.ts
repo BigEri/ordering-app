@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { isEngineNotConnectedError, isPrismaTransientConnectionError } from "./prismaKnownError";
+import { isEngineNotConnectedError, isPrismaPoolBusyError, isPrismaTransientConnectionError } from "./prismaKnownError";
 
 const RETRY_DELAY_MS = 250;
 /** Engine po studeném startu často odmítne první dotaz — několik `$connect` s odstupem. */
@@ -51,6 +51,7 @@ async function retryUntilEngineConnects<T>(
  * Jedno opakování, když Neon pooler nestihne spojení (P1001 / „Can't reach database server“)
  * nebo pool drží mrtvý socket. `reconnect` má odpojit klienta a otevřít nové spojení.
  * U „Engine is not yet connected“ se nepřipojuje odpojením — jen opakované `$connect`.
+ * U P2024 (pool je jen obsazený) se neodpojuje: `$disconnect` by zabil odeslání do Dotykačky.
  */
 export async function retryOnTransientConnection<T>(
   run: () => Promise<T>,
@@ -60,6 +61,7 @@ export async function retryOnTransientConnection<T>(
     return await run();
   } catch (error) {
     if (!isPrismaTransientConnectionError(error)) throw error;
+    if (isPrismaPoolBusyError(error)) throw error;
     if (isEngineNotConnectedError(error)) {
       if ((engineRetryDepth.getStore() ?? 0) > 0) throw error;
       return engineRetryDepth.run(1, () => retryUntilEngineConnects(run, reconnect, error));

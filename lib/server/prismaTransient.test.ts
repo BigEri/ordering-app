@@ -11,6 +11,20 @@ describe("retryOnTransientConnection", () => {
     expect(reconnect).not.toHaveBeenCalled();
   });
 
+  it("does not disconnect when the pool is only busy", async () => {
+    const reconnect = vi.fn(async () => {});
+    const run = vi.fn(async () => {
+      const error = new Error(
+        "Timed out fetching a new connection from the connection pool. connection limit: 1",
+      );
+      (error as { code?: string }).code = "P2024";
+      throw error;
+    });
+    await expect(retryOnTransientConnection(run, reconnect)).rejects.toThrow(/connection pool/);
+    expect(reconnect).not.toHaveBeenCalled();
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("does not retry a non-connection error", async () => {
     const reconnect = vi.fn(async () => {});
     const run = vi.fn(async () => {
