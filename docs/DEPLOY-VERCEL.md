@@ -111,6 +111,19 @@ Repozitář používá:
 
 Tím se na Vercelu vygeneruje Prisma Client před `next build`.
 
+### Ignored Build Step (website-only)
+
+Projekt **ordering-app** (`app.tableflow.cz`) má v kořenovém `vercel.json` `ignoreCommand`:
+
+```bash
+git diff --quiet HEAD^ HEAD -- . ':!website'
+```
+
+Vercel polarita: **exit 0 = skip (Ignored)**, **exit 1 = build**.  
+`git diff --quiet` tedy přesně sedí: změna jen ve `website/` → žádný diff mimo `website/` → exit 0 → **build se nespustí**. Změna v app kódu → exit 1 → build běží.
+
+Marketing www (`www.tableflow.cz`) je samostatný Vercel projekt **tableflow**, deploy jen CLI z `website/` — **Git na tableflow nepřipojovat**.
+
 ---
 
 ## Ověření
