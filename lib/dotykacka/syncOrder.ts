@@ -8,10 +8,12 @@ import {
   parseDotykackaPosActionCodeFromText,
   pickTargetOpenOrdersForMerge,
   posActionConfirmed,
+  decideFollowUpTableBill,
   shouldCreateOrderWhenListUnreadable,
   shouldRelistOrdersAfterCreateFailure,
   shouldTryNextOpenOrder,
 } from "./syncOrderMerge";
+import { prisma } from "../server/prisma";
 import { cancelPosActionWebhook, waitForPosActionWebhook } from "../server/posActionWebhookRegistry";
 import { BILL_EMPTY_CODE } from "../pos/tillErrorCodes";
 import { formatRestaurantLocalHhmm } from "../restaurantLocalTime";
@@ -62,6 +64,8 @@ export type DotykackaSyncMeta = {
   tableId?: number;
   /** Počet otevřených účtů na stole při posledním order/list (diagnostika merge). */
   openOrderCount?: number;
+  /** Účet v Dotykačce, na který se položky zapsaly. Další objednávka stejného stolu jde sem. */
+  dotykackaOrderId?: number;
 };
 
 export type DotykackaSyncResult =
@@ -528,6 +532,8 @@ export async function syncBillRequestToDotykacka(payload: unknown, cfg: Dotykack
     tableId,
     sessionExternalId,
     items,
+    undefined,
+    typeof o.restaurantId === "string" ? o.restaurantId.trim() : undefined,
   );
   if (!result.ok) return result;
   return {
@@ -604,6 +610,8 @@ export async function syncStaffCallToDotykacka(payload: unknown, cfg: DotykackaC
     guestTableId,
     sessionExternalId,
     items,
+    undefined,
+    typeof o.restaurantId === "string" ? o.restaurantId.trim() : undefined,
   );
   if (!result.ok) return result;
   return {
@@ -722,6 +730,78 @@ function interpretPosActionPost(
   return { ok: true, meta: { ...meta, action, posActionCode: 0 } };
 }
 
+const OPEN_ORDER_HOLD_MS = 12 * 60 * 60 * 1000;
+const openOrderByTable = new Map<string, { orderId: number; at: number }>();
+const tableWriteChain = new Map<string, Promise<void>>();
+
+function tableOrderKey(cfg: DotykackaConfig, tableId: number): string {
+  return `${cfg.cloudId}:${cfg.branchId}:${tableId}`;
+}
+
+function rememberOpenOrder(key: string, orderId: number): void {
+  openOrderByTable.set(key, { orderId, at: Date.now() });
+}
+
+function forgetOpenOrder(key: string, orderId: number): void {
+  const hit = openOrderByTable.get(key);
+  if (hit?.orderId === orderId) openOrderByTable.delete(key);
+}
+
+function peekOpenOrder(key: string): number | null {
+  const hit = openOrderByTable.get(key);
+  if (!hit || Date.now() - hit.at > OPEN_ORDER_HOLD_MS) return null;
+  return hit.orderId;
+}
+
+function withTableWriteLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const prev = tableWriteChain.get(key) ?? Promise.resolve();
+  const run = prev.then(fn, fn);
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  tableWriteChain.set(key, settled);
+  return run;
+}
+
+async function recallOpenOrderId(
+  restaurantId: string | undefined,
+  tableId: number,
+  key: string,
+): Promise<number | null> {
+  const mem = peekOpenOrder(key);
+  if (mem != null) return mem;
+  const rid = restaurantId?.trim();
+  if (!rid) return null;
+  try {
+    const rows = await prisma.integrationAuditEvent.findMany({
+      where: { restaurantId: rid, type: "pos_order_sent" },
+      orderBy: { createdAtIso: "desc" },
+      take: 20,
+      select: { detailsJson: true, createdAtIso: true },
+    });
+    const cutoff = Date.now() - OPEN_ORDER_HOLD_MS;
+    for (const row of rows) {
+      if (new Date(row.createdAtIso).getTime() < cutoff) break;
+      let till: { tableId?: unknown; dotykackaOrderId?: unknown } | undefined;
+      try {
+        till = (JSON.parse(row.detailsJson || "{}") as { till?: { tableId?: unknown; dotykackaOrderId?: unknown } }).till;
+      } catch {
+        continue;
+      }
+      if (!till || Number(till.tableId) !== tableId) continue;
+      const id = typeof till.dotykackaOrderId === "number" ? till.dotykackaOrderId : Number(till.dotykackaOrderId);
+      if (Number.isFinite(id) && id > 0) {
+        rememberOpenOrder(key, id);
+        return id;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 type TryAddItemsResult =
   | { ok: true; meta: DotykackaSyncMeta }
   | { ok: false; error: string; meta: DotykackaSyncMeta }
@@ -766,7 +846,9 @@ async function tryAddItemsToOpenOrders(
       tableId: tableId ?? undefined,
       sessionExternalId,
     });
-    if (outcome.ok) return outcome;
+    if (outcome.ok) {
+      return { ...outcome, meta: { ...outcome.meta, dotykackaOrderId: cand.orderId, openOrderCount: openCount } };
+    }
 
     lastErr = outcome;
     const code = posActionResponseCode(posted);
@@ -795,10 +877,14 @@ async function tryCreateOrderOnTable(
     items,
     ...(tableNote ? { note: tableNote } : {}),
   });
-  return interpretPosActionPost(cfg, posted, "order/create", {
+  const outcome = interpretPosActionPost(cfg, posted, "order/create", {
     tableId: tableId ?? undefined,
     sessionExternalId,
   });
+  if (!outcome.ok || !posted.ok) return outcome;
+  const createdId = orderIdFromPosActionData(posted.data);
+  if (createdId == null) return outcome;
+  return { ...outcome, meta: { ...outcome.meta, dotykackaOrderId: createdId } };
 }
 
 /** Jen při ORDER_LOCKED (2001) — prázdný stůl jde hned na create (bez opakovaného listu). */
@@ -814,7 +900,25 @@ async function submitOrderItemsToDotykackaTable(
   sessionExternalId: string,
   items: OrderPosItem[],
   tableNote?: string,
+  restaurantId?: string,
+  locked = false,
 ): Promise<DotykackaSyncResult> {
+  const key = tableId != null ? tableOrderKey(cfg, tableId) : "none";
+  if (!locked) {
+    return withTableWriteLock(key, () =>
+      submitOrderItemsToDotykackaTable(
+        cfg,
+        accessToken,
+        tableId,
+        sessionExternalId,
+        items,
+        tableNote,
+        restaurantId,
+        true,
+      ),
+    );
+  }
+
   let lastAdd: TryAddItemsResult = null;
 
   for (let i = 0; i < ADD_ITEM_LOCK_RETRY_MS.length; i++) {
@@ -824,7 +928,10 @@ async function submitOrderItemsToDotykackaTable(
     const addResult = await tryAddItemsToOpenOrders(cfg, accessToken, tableId, sessionExternalId, items);
     lastAdd = addResult;
 
-    if (addResult?.ok === true) return addResult;
+    if (addResult?.ok === true) {
+      if (addResult.meta.dotykackaOrderId != null) rememberOpenOrder(key, addResult.meta.dotykackaOrderId);
+      return addResult;
+    }
 
     // Prázdný stůl → create (neopakovat list se sleepem).
     if (addResult === null) break;
@@ -850,6 +957,33 @@ async function submitOrderItemsToDotykackaTable(
     shouldCreateOrderWhenListUnreadable(lastAdd.error);
   if (lastAdd && !lastAdd.ok && !listUnreadable) return lastAdd;
 
+  if (tableId != null) {
+    const knownOrderId = await recallOpenOrderId(restaurantId, tableId, key);
+    if (knownOrderId != null) {
+      const posted = await postDotykackaPosAction(cfg, accessToken, {
+        action: "order/add-item",
+        "order-id": knownOrderId,
+        items,
+      });
+      const outcome = interpretPosActionPost(cfg, posted, "order/add-item", {
+        tableId,
+        sessionExternalId,
+        dotykackaOrderId: knownOrderId,
+      });
+      const decision = decideFollowUpTableBill({
+        knownOrderId,
+        added: outcome.ok === true,
+        posActionCode: posActionResponseCode(posted),
+      });
+      if (decision === "added") {
+        rememberOpenOrder(key, knownOrderId);
+        return outcome;
+      }
+      if (decision === "keep") return outcome;
+      forgetOpenOrder(key, knownOrderId);
+    }
+  }
+
   const createResult = await tryCreateOrderOnTable(
     cfg,
     accessToken,
@@ -858,14 +992,20 @@ async function submitOrderItemsToDotykackaTable(
     items,
     tableNote,
   );
-  if (createResult.ok) return createResult;
+  if (createResult.ok) {
+    if (createResult.meta.dotykackaOrderId != null) rememberOpenOrder(key, createResult.meta.dotykackaOrderId);
+    return createResult;
+  }
 
   if (
     typeof createResult.meta.posActionCode === "number" &&
     shouldRelistOrdersAfterCreateFailure(createResult.meta.posActionCode)
   ) {
     const addAfter = await tryAddItemsToOpenOrders(cfg, accessToken, tableId, sessionExternalId, items);
-    if (addAfter?.ok) return addAfter;
+    if (addAfter?.ok) {
+      if (addAfter.meta.dotykackaOrderId != null) rememberOpenOrder(key, addAfter.meta.dotykackaOrderId);
+      return addAfter;
+    }
     if (addAfter && !addAfter.ok) return addAfter;
   }
 
@@ -990,6 +1130,7 @@ export async function syncOrderConfirmedToDotykacka(
     sessionExternalId,
     items,
     tableNote,
+    typeof o.restaurantId === "string" ? o.restaurantId.trim() : undefined,
   );
 }
 

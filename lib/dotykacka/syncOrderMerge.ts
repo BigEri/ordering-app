@@ -72,3 +72,18 @@ export function shouldTryNextOpenOrder(code: number | undefined): boolean {
   if (code === undefined) return false;
   return code === 2001 || code === 2002;
 }
+
+/**
+ * Druhá objednávka na stejný stůl. Když už známe otevřený účet, nový se nezakládá,
+ * dokud pokladna neřekne, že ten účet už není (2002).
+ */
+export function decideFollowUpTableBill(input: {
+  knownOrderId: number | null;
+  added: boolean;
+  posActionCode: number | undefined;
+}): "added" | "create" | "keep" {
+  if (input.knownOrderId == null) return "create";
+  if (input.added) return "added";
+  if (input.posActionCode === 2002) return "create";
+  return "keep";
+}

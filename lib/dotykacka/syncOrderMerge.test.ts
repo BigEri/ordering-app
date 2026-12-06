@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   pickTargetOpenOrdersForMerge,
   posActionConfirmed,
+  decideFollowUpTableBill,
   shouldCreateOrderWhenListUnreadable,
   shouldRelistOrdersAfterCreateFailure,
   shouldTryNextOpenOrder,
@@ -89,6 +90,24 @@ describe("shouldRelistOrdersAfterCreateFailure", () => {
 
   it("skips relist on hard product errors", () => {
     expect(shouldRelistOrdersAfterCreateFailure(1002)).toBe(false);
+  });
+});
+
+describe("decideFollowUpTableBill", () => {
+  it("opens the first bill when this table has no known order", () => {
+    expect(decideFollowUpTableBill({ knownOrderId: null, added: false, posActionCode: undefined })).toBe("create");
+  });
+
+  it("keeps a follow-up order on the known bill", () => {
+    expect(decideFollowUpTableBill({ knownOrderId: 44, added: true, posActionCode: 0 })).toBe("added");
+  });
+
+  it("does not open a second bill when the known one is only locked", () => {
+    expect(decideFollowUpTableBill({ knownOrderId: 44, added: false, posActionCode: 2001 })).toBe("keep");
+  });
+
+  it("opens a new bill only after the previous one is gone", () => {
+    expect(decideFollowUpTableBill({ knownOrderId: 44, added: false, posActionCode: 2002 })).toBe("create");
   });
 });
 
